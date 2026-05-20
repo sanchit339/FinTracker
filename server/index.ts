@@ -15,7 +15,6 @@ import { authenticateToken } from './middleware/auth.js';
 dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT || 3000;
 
 // Behind Vercel/other reverse proxies in production, use the first forwarded IP.
 if (process.env.NODE_ENV === 'production') {
@@ -68,10 +67,13 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     });
 });
 
-// Start server
-app.listen(PORT as number, '0.0.0.0', () => {
-    console.log(`✅ Backend server running on port ${PORT}`);
-    console.log(`📊 Environment: ${process.env.NODE_ENV || 'development'}`);
-});
+// Start server only when running directly (not as a Vercel serverless function)
+if (process.env.VERCEL !== '1') {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT as number, '0.0.0.0', () => {
+        console.log(`✅ Backend server running on port ${PORT}`);
+        console.log(`📊 Environment: ${process.env.NODE_ENV || 'development'}`);
+    });
+}
 
 export default app;
