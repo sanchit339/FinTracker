@@ -10,6 +10,8 @@ interface AnalyticsSummary {
   totalTransactions: number;
   expenseCount: number;
   incomeCount: number;
+  totalInvested: number;
+  investmentCount: number;
 }
 
 interface MostSpentCategory {
@@ -208,14 +210,16 @@ function Analytics() {
   }
 
   const { summary, mostSpentCategory } = analytics;
-  
-  // Separate out the variable vs fixed/essential spending
-  const variableBreakdown = (analytics.categoryBreakdown || []).filter(
-    cat => cat.category !== 'Rent' && cat.category !== 'Food & Dining'
-  );
-  
+
+  // Investment is not an expense — it's asset allocation.
+  // Rent and Food & Dining ARE real expenses and included in all breakdowns.
+  // categoryBreakdown from the API already excludes Investment.
   const fixedBreakdown = (analytics.categoryBreakdown || []).filter(
     cat => cat.category === 'Rent' || cat.category === 'Food & Dining'
+  );
+
+  const variableBreakdown = (analytics.categoryBreakdown || []).filter(
+    cat => cat.category !== 'Rent' && cat.category !== 'Food & Dining'
   );
 
   return (
@@ -288,13 +292,24 @@ function Analytics() {
             </p>
           </div>
         </div>
+
+        {(summary.totalInvested > 0) && (
+          <div className="summary-card" style={{ background: 'linear-gradient(135deg, #F0FFF4 0%, #DCFCE7 100%)', borderColor: '#86EFAC' }}>
+            <div className="summary-icon">📈</div>
+            <div className="summary-content">
+              <p className="summary-label">Invested</p>
+              <h3 className="summary-value" style={{ color: '#15803D' }}>{formatCurrency(summary.totalInvested)}</h3>
+              <p className="summary-meta">{summary.investmentCount} transaction{summary.investmentCount !== 1 ? 's' : ''} · not counted as expense</p>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="analytics-grid">
-        {/* Category Breakdown (Variable) */}
+        {/* Category Breakdown */}
         <div className="analytics-card category-breakdown">
           <div className="card-header">
-            <h3>Variable Expenses</h3>
+            <h3>Spending Breakdown</h3>
             <span className="badge">Top {Math.min(variableBreakdown.length, 8)}</span>
           </div>
 
@@ -329,12 +344,12 @@ function Analytics() {
             </div>
           )}
 
-          {/* Fixed / Essential Breakdown */}
+          {/* Fixed / Essential Breakdown — Rent & Food are real expenses */}
           {fixedBreakdown.length > 0 && (
             <div className="fixed-expenses-section" style={{ marginTop: '32px', paddingTop: '24px', borderTop: '1px solid var(--border-color)' }}>
               <div className="card-header" style={{ marginBottom: '16px', borderBottom: 'none', paddingBottom: '0' }}>
-                <h3>Fixed & Essential</h3>
-                <span className="badge">Excl. from Daily Avg</span>
+                <h3>Fixed &amp; Essential</h3>
+                <span className="badge">Rent &amp; Food</span>
               </div>
               <div className="category-list">
                 {fixedBreakdown.map((cat, idx) => (
@@ -434,7 +449,7 @@ function Analytics() {
         <div className="analytics-card chart-card pie-chart-card">
           <div className="card-header">
             <h3>Category Distribution</h3>
-            <span className="badge">Spending Breakdown</span>
+            <span className="badge">Excl. Investment</span>
           </div>
           <div className="chart-container" style={{ height: '380px', position: 'relative' }}>
             {variableBreakdown && variableBreakdown.length > 0 ? (
