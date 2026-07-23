@@ -293,16 +293,18 @@ function Analytics() {
           </div>
         </div>
 
-        {(summary.totalInvested > 0) && (
-          <div className="summary-card" style={{ background: 'linear-gradient(135deg, #F0FFF4 0%, #DCFCE7 100%)', borderColor: '#86EFAC' }}>
+        <div className="summary-card" style={{ background: 'linear-gradient(135deg, #F0FFF4 0%, #DCFCE7 100%)', borderColor: '#86EFAC' }}>
             <div className="summary-icon">📈</div>
             <div className="summary-content">
               <p className="summary-label">Invested</p>
               <h3 className="summary-value" style={{ color: '#15803D' }}>{formatCurrency(summary.totalInvested)}</h3>
-              <p className="summary-meta">{summary.investmentCount} transaction{summary.investmentCount !== 1 ? 's' : ''} · not counted as expense</p>
+              <p className="summary-meta">
+                {summary.investmentCount > 0
+                  ? `${summary.investmentCount} transaction${summary.investmentCount !== 1 ? 's' : ''} · not counted as expense`
+                  : 'No investments this month'}
+              </p>
             </div>
           </div>
-        )}
       </div>
 
       <div className="analytics-grid">

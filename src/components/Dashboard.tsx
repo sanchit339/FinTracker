@@ -4,6 +4,7 @@ interface DashboardStats {
   totalBalance: number;
   monthlyIncome: number;
   monthlyExpenses: number;
+  monthlyInvested: number;
   transactionCount: number;
   netCashFlow: number;
 }
@@ -22,6 +23,7 @@ function Dashboard() {
     totalBalance: 0,
     monthlyIncome: 0,
     monthlyExpenses: 0,
+    monthlyInvested: 0,
     transactionCount: 0,
     netCashFlow: 0
   });
@@ -309,6 +311,15 @@ function Dashboard() {
             <p className="stat-label">Monthly Expenses</p>
             <h2 className="stat-value">{formatCurrency(stats.monthlyExpenses)}</h2>
             <p className="stat-change negative">This month</p>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: '#F0FDF4' }}>📈</div>
+          <div className="stat-content">
+            <p className="stat-label">Invested</p>
+            <h2 className="stat-value" style={{ color: '#15803D' }}>{formatCurrency(stats.monthlyInvested)}</h2>
+            <p className="stat-change" style={{ color: '#16A34A' }}>Not counted as expense</p>
           </div>
         </div>
 

@@ -16,22 +16,25 @@ router.get('/stats', async (req: Request, res: Response) => {
         const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
         const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
 
-        // Get monthly stats
+        // Get monthly stats — join categories to split out Investment from expenses
         const statsResult = await pool.query(
-            `SELECT 
+            `SELECT
                 COUNT(*) as total_transactions,
-                COALESCE(SUM(CASE WHEN type = 'CREDIT' THEN amount ELSE 0 END), 0) as total_income,
-                COALESCE(SUM(CASE WHEN type = 'DEBIT' THEN amount ELSE 0 END), 0) as total_expenses
-             FROM transactions 
-             WHERE user_id = $1 
-             AND transaction_date >= $2 
-             AND transaction_date <= $3`,
+                COALESCE(SUM(CASE WHEN t.type = 'CREDIT' THEN t.amount ELSE 0 END), 0) as total_income,
+                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') != 'Investment' THEN t.amount ELSE 0 END), 0) as total_expenses,
+                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') = 'Investment' THEN t.amount ELSE 0 END), 0) as total_invested
+             FROM transactions t
+             LEFT JOIN categories c ON t.category_id = c.id
+             WHERE t.user_id = $1
+             AND t.transaction_date >= $2
+             AND t.transaction_date <= $3`,
             [userId, startOfMonth, endOfMonth]
         );
 
         const stats = statsResult.rows[0];
         const totalIncome = parseFloat(stats?.total_income || '0') || 0;
         const totalExpenses = parseFloat(stats?.total_expenses || '0') || 0;
+        const totalInvested = parseFloat(stats?.total_invested || '0') || 0;
 
         // Get account balances
         const accountsResult = await pool.query(
@@ -47,6 +50,7 @@ router.get('/stats', async (req: Request, res: Response) => {
             totalBalance: totalBalance,
             monthlyIncome: totalIncome,
             monthlyExpenses: totalExpenses,
+            monthlyInvested: totalInvested,
             transactionCount: parseInt(stats?.total_transactions || '0', 10) || 0,
             netCashFlow: totalIncome - totalExpenses
         });
