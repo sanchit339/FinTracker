@@ -34,7 +34,7 @@ export const gmailConfig: GmailConfig = {
     // Email filters for bank transactions
     bankEmailFilters: {
         'HDFC Bank': {
-            from: ['alerts@hdfcbank.net'],
+            from: ['alerts@hdfcbank.net', 'alerts@hdfcbank.bank.in'],
             subject: [] // Match all subjects from this sender
         }
     },
