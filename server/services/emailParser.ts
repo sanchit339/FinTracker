@@ -43,10 +43,12 @@ class EmailParser {
                 amount: /Rs\.?\s*(?:INR\s*)?([,\d]+\.?\d*)/i,
                 // Match: debited, credited, added, withdrawn, deducted
                 type: /(debited|credited|added|withdrawn|deducted)/i,
-                // Match: account followed by masked number or name
-                account: /account\s+(?:ending\s+)?([A-Z0-9*X]+)/i,
-                // Match: everything after "to VPA", "towards VPA" or "to Account" until " on " (use lookahead)
+                // Match: account number — handles both 'ending 9791' and 'ending in 9791' (new credit format)
+                account: /account\s+(?:ending\s+in\s+|ending\s+)?([A-Z0-9*X]+)/i,
+                // Match: everything after "to VPA", "towards VPA" until " on " (debit format)
                 recipient: /(?:to|towards)\s+(?:VPA\s+)?(.+?)(?=\s+on\s+\d)/i,
+                // Match: "Sender: NAME (VPA: vpa@bank)" — new structured credit format
+                sender: /Sender:\s+([^(\r\n]+?)\s*\(VPA:\s*([^)]+)\)/i,
                 // Match: Avl Bal or Available balance
                 balance: /(?:Avl\s+Bal|Available\s+balance)[:\s]*Rs\.?\s*(?:INR\s*)?([,\d]+\.?\d*)/i
             };
@@ -97,11 +99,22 @@ class EmailParser {
             }
 
             // Extract recipient/merchant
+            // Debit format: 'towards VPA vpa@bank on DD-MM-YY'
+            // Credit format (new): 'Sender: NAME (VPA: vpa@bank)'
             const recipientMatch = body.match(patterns.recipient);
+            const senderMatch = body.match(patterns.sender);
+
             if (recipientMatch) {
                 transaction.merchant = recipientMatch[1];
                 transaction.description = `${transaction.type === 'DEBIT' ? 'Payment to' : 'Payment from'} ${recipientMatch[1]}`;
-                console.log('✓ Merchant:', transaction.merchant);
+                console.log('✓ Merchant (recipient):', transaction.merchant);
+            } else if (senderMatch) {
+                // New credit email format: extract sender name + VPA
+                const senderName = senderMatch[1].trim();
+                const senderVpa = senderMatch[2].trim();
+                transaction.merchant = `${senderName} (${senderVpa})`;
+                transaction.description = `Payment from ${senderName} (${senderVpa})`;
+                console.log('✓ Merchant (sender):', transaction.merchant);
             } else {
                 transaction.description = subject || 'HDFC Transaction';
                 console.log('✗ Merchant not found, using subject');
@@ -120,7 +133,10 @@ class EmailParser {
                 /on\s+(\d{2})-(\d{2})-(\d{2,4})/i,
                 /on\s+(\d{2})\/(\d{2})\/(\d{2,4})/i,
                 /dated?\s+(\d{2})-(\d{2})-(\d{2,4})/i,
-                /dated?\s+(\d{2})\/(\d{2})\/(\d{2,4})/i
+                /dated?\s+(\d{2})\/(\d{2})\/(\d{2,4})/i,
+                // New credit email format: 'a. Date: 23-07-26'
+                /[Dd]ate[:\s]+(\d{2})-(\d{2})-(\d{2,4})/,
+                /[Dd]ate[:\s]+(\d{2})\/(\d{2})\/(\d{2,4})/
             ];
 
             let transactionDate: Date | null = null;
