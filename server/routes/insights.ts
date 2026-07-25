@@ -42,7 +42,7 @@ router.get('/snapshot', async (req: Request, res: Response) => {
 
         const { month } = req.query;
 
-        const snapshot = await insightsService.getSnapshotForMonth(userId, month as string | undefined);
+        const snapshot = await insightsService.getSnapshotForMonth(userId, typeof month === 'string' ? month : null);
         res.json(snapshot);
     } catch (error: any) {
         console.error('Insights snapshot error:', error);

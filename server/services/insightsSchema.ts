@@ -1,7 +1,6 @@
 import pool from '../config/database.js';
 
-let schemaReady = false;
-let schemaPromise: Promise<void> | null = null;
+
 
 const statements: string[] = [
     `CREATE TABLE IF NOT EXISTS insight_runs (
@@ -78,9 +77,17 @@ const statements: string[] = [
     `CREATE INDEX IF NOT EXISTS idx_insight_user_state_updated ON insight_user_state(updated_at DESC)`
 ];
 
-export const ensureInsightsSchema = async (): Promise<void> => {
+let schemaReady = false;
+let schemaFailed = false;
+let schemaPromise: Promise<void> | null = null;
+
+const ensureInsightsSchema = async (): Promise<void> => {
     if (schemaReady) {
         return;
+    }
+
+    if (schemaFailed) {
+        throw new Error('Insights schema initialisation previously failed. Restart the server to retry.');
     }
 
     if (!schemaPromise) {
@@ -89,8 +96,14 @@ export const ensureInsightsSchema = async (): Promise<void> => {
                 await pool.query(statement);
             }
             schemaReady = true;
-        })().finally(() => {
+        })().catch((error) => {
+            schemaFailed = true;
             schemaPromise = null;
+            throw error;
+        }).finally(() => {
+            if (!schemaFailed) {
+                schemaPromise = null;
+            }
         });
     }
 

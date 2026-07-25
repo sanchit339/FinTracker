@@ -62,6 +62,16 @@ const normalizeMerchantKey = (transaction: Transaction): string => {
     return raw.split(' ').slice(0, 4).join(' ');
 };
 
+const getIstHour = (date: Date): number => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        hour12: false
+    }).formatToParts(date);
+    const hourPart = parts.find((p) => p.type === 'hour');
+    return parseInt(hourPart?.value ?? '0', 10);
+};
+
 const getTimeBucket = (hour: number): string => {
     if (hour >= 5 && hour < 12) return 'Morning';
     if (hour >= 12 && hour < 17) return 'Afternoon';
@@ -95,7 +105,7 @@ const buildFeatureRows = (transactions: Transaction[]): FeatureRow[] => {
     return transactions.map((transaction) => {
         const date = new Date(transaction.transaction_date);
         const weekday = date.getDay();
-        const hour = date.getHours();
+        const hour = getIstHour(date);
         const merchantKey = normalizeMerchantKey(transaction);
         const amount = toNumber(transaction.amount);
 

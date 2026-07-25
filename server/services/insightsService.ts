@@ -472,7 +472,8 @@ class InsightsService {
              FROM insight_snapshots s
              LEFT JOIN insight_runs r ON r.id = s.run_id
              WHERE s.user_id = $1
-             AND s.period_start = $2
+             AND s.period_start >= $2
+             AND s.period_start < ($2::timestamptz + interval '1 day')
              ORDER BY s.generated_at DESC
              LIMIT 1`,
             [userId, monthBounds.start]

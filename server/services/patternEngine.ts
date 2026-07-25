@@ -67,6 +67,16 @@ const normalizeMerchantKey = (transaction: Transaction): string => {
     return tokens.join(' ');
 };
 
+const getIstHour = (date: Date): number => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        hour12: false
+    }).formatToParts(date);
+    const hourPart = parts.find((p) => p.type === 'hour');
+    return parseInt(hourPart?.value ?? '0', 10);
+};
+
 const getTimeBucket = (hour: number): string => {
     if (hour >= 5 && hour < 12) return 'Morning';
     if (hour >= 12 && hour < 17) return 'Afternoon';
@@ -230,7 +240,7 @@ const detectTemporalHabits = (debitTransactions: Transaction[]): PatternFinding[
         const day = date.toLocaleDateString('en-US', { weekday: 'long' });
         dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
 
-        const bucket = getTimeBucket(date.getHours());
+        const bucket = getTimeBucket(getIstHour(date));
         timeBucketCounts.set(bucket, (timeBucketCounts.get(bucket) || 0) + 1);
     }
 
