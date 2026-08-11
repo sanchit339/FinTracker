@@ -91,10 +91,10 @@ function App() {
                     path="/*"
                     element={
                         <ProtectedRoute isAuthenticated={isAuthenticated}>
-                            <div className="App app-shell flex" style={{ minHeight: '100vh' }}>
+                            <div className="App app-shell">
                                 <Sidebar onLogout={handleLogout} />
 
-                                <main className="app-main" style={{ flex: 1, overflow: 'auto' }}>
+                                <main className="app-main">
                                     <Routes>
                                         <Route path="/" element={<Dashboard />} />
                                         <Route path="/transactions" element={<Transactions />} />

@@ -189,6 +189,24 @@
     .dashboard-grid {
         grid-template-columns: 1fr;
     }
+
+    .dashboard-page {
+        padding: var(--spacing-lg) var(--spacing-md);
+    }
+
+    .page-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--spacing-md);
+    }
+
+    .page-header .btn {
+        width: 100%;
+    }
+
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 @media (max-width: 640px) {
@@ -196,13 +214,16 @@
         padding: var(--spacing-md);
     }
 
-    .page-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: var(--spacing-md);
+    .stat-card {
+        padding: var(--spacing-md);
     }
 
-    .stats-grid {
-        grid-template-columns: 1fr;
+    .stat-value {
+        font-size: 1.25rem;
+        word-break: break-word;
+    }
+
+    .recent-transactions-section {
+        overflow-x: hidden;
     }
 }
