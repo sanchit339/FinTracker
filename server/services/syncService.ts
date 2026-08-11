@@ -3,6 +3,48 @@ import gmailService from './gmailService.js';
 import emailParser from './emailParser.js';
 
 class SyncService {
+    private async getRefreshToken(userId: number): Promise<string> {
+        const userResult = await pool.query(
+            'SELECT gmail_refresh_token FROM users WHERE id = $1',
+            [userId]
+        );
+
+        const refreshToken = userResult.rows[0]?.gmail_refresh_token;
+        if (!refreshToken) {
+            throw new Error('Gmail not connected');
+        }
+
+        gmailService.setRefreshToken(refreshToken);
+        return refreshToken;
+    }
+
+    private async markSyncSuccess(userId: number, syncTime: Date = new Date()) {
+        await pool.query(
+            'UPDATE users SET last_gmail_sync = $1 WHERE id = $2',
+            [syncTime, userId]
+        );
+
+        await pool.query(
+            `INSERT INTO gmail_sync_state (user_id, last_sync_at, sync_status)
+             VALUES ($1, $2, 'SUCCESS')
+             ON CONFLICT (user_id) DO UPDATE SET last_sync_at = $2, sync_status = 'SUCCESS', error_message = NULL`,
+            [userId, syncTime]
+        );
+    }
+
+    private async markSyncFailure(userId: number, message: string) {
+        try {
+            await pool.query(
+                `INSERT INTO gmail_sync_state (user_id, last_sync_at, sync_status, error_message)
+                 VALUES ($1, NOW(), 'FAILED', $2)
+                 ON CONFLICT (user_id) DO UPDATE SET last_sync_at = NOW(), sync_status = 'FAILED', error_message = $2`,
+                [userId, message]
+            );
+        } catch (e) {
+            console.error('Failed to update sync state:', e);
+        }
+    }
+
     /**
      * Sync Gmail emails for a user
      * @param {number} userId - User ID
@@ -10,23 +52,15 @@ class SyncService {
      */
     async syncGmailForUser(userId: number) {
         try {
-            // Get user's refresh token and last sync time
-            const userResult = await pool.query(
-                'SELECT gmail_refresh_token, last_gmail_sync FROM users WHERE id = $1',
-                [userId]
-            );
-
-            const refreshToken = userResult.rows[0]?.gmail_refresh_token;
-            const lastSync = userResult.rows[0]?.last_gmail_sync;
-
-            if (!refreshToken) {
-                throw new Error('Gmail not connected');
-            }
-
-            // Set refresh token for this session
-            gmailService.setRefreshToken(refreshToken);
+            await this.getRefreshToken(userId);
 
             // Determine date filter for incremental sync
+            const userResult = await pool.query(
+                'SELECT last_gmail_sync FROM users WHERE id = $1',
+                [userId]
+            );
+            const lastSync = userResult.rows[0]?.last_gmail_sync;
+
             let searchAfterDate: Date;
             let isFirstSync = false;
 
@@ -51,17 +85,7 @@ class SyncService {
 
             // Update last sync time to NOW (important for incremental sync)
             const syncTime = new Date();
-            await pool.query(
-                'UPDATE users SET last_gmail_sync = $1 WHERE id = $2',
-                [syncTime, userId]
-            );
-
-            await pool.query(
-                `INSERT INTO gmail_sync_state (user_id, last_sync_at, sync_status) 
-                 VALUES ($1, $2, 'SUCCESS') 
-                 ON CONFLICT (user_id) DO UPDATE SET last_sync_at = $2, sync_status = 'SUCCESS'`,
-                [userId, syncTime]
-            );
+            await this.markSyncSuccess(userId, syncTime);
 
             console.log(`✅ Sync completed. Last sync time updated to: ${syncTime.toISOString()}`);
 
@@ -78,19 +102,58 @@ class SyncService {
 
         } catch (error: any) {
             console.error('Sync error:', error);
+            await this.markSyncFailure(userId, error.message);
+            throw error;
+        }
+    }
 
-            // Update sync state with error
-            try {
-                await pool.query(
-                    `INSERT INTO gmail_sync_state (user_id, last_sync_at, sync_status, error_message) 
-                     VALUES ($1, NOW(), 'FAILED', $2) 
-                     ON CONFLICT (user_id) DO UPDATE SET last_sync_at = NOW(), sync_status = 'FAILED', error_message = $2`,
-                    [userId, error.message]
-                );
-            } catch (e) {
-                console.error('Failed to update sync state:', e);
-            }
+    /**
+     * Backfill older emails from a given date.
+     * - mode 'salary': only deposit/NEFT/TATA style credit alerts (best for missing salary)
+     * - mode 'all': all HDFC alert emails since that date
+     *
+     * Does not wipe existing transactions. Skips emails already stored by email_id.
+     */
+    async backfillFromDate(
+        userId: number,
+        sinceDate: Date,
+        options: { mode?: 'salary' | 'all'; maxResults?: number } = {}
+    ) {
+        const mode = options.mode || 'salary';
+        const maxResults = options.maxResults || (mode === 'salary' ? 200 : 500);
 
+        try {
+            await this.getRefreshToken(userId);
+
+            console.log(`🔁 Backfill (${mode}) since ${sinceDate.toISOString()}`);
+
+            const emails =
+                mode === 'salary'
+                    ? await gmailService.fetchSalaryDepositEmails(sinceDate, maxResults)
+                    : await gmailService.fetchEmailsSince(userId, sinceDate, maxResults);
+
+            console.log(`📧 Backfill found ${emails.length} emails`);
+
+            const results = await this.processEmails(emails, userId);
+
+            // Keep incremental cursor current so normal sync still works
+            const syncTime = new Date();
+            await this.markSyncSuccess(userId, syncTime);
+
+            return {
+                success: true,
+                mode,
+                since: sinceDate.toISOString(),
+                emailsFound: emails.length,
+                emailsProcessed: emails.length,
+                transactionsAdded: results.transactionsAdded,
+                accountsCreated: results.accountsCreated,
+                lastSyncTime: syncTime.toISOString(),
+                errors: results.errors.length > 0 ? results.errors : undefined
+            };
+        } catch (error: any) {
+            console.error('Backfill error:', error);
+            await this.markSyncFailure(userId, error.message);
             throw error;
         }
     }

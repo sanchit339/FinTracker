@@ -49,59 +49,111 @@ class GmailService {
         return google.gmail({ version: 'v1', auth: this.oauth2Client });
     }
 
-    // Fetch emails since a specific date
-    async fetchEmailsSince(userId: number, sinceDate: Date | string, maxResults: number = 500): Promise<any[]> {
+    private buildHdfcFromQuery(): string {
+        const hdfcFilters = gmailConfig.bankEmailFilters?.['HDFC Bank'];
+        const fromList = Array.isArray(hdfcFilters?.from) ? hdfcFilters.from.filter(Boolean) : [];
+        const senderClauses = [...fromList.map(sender => `from:${sender}`), 'from:hdfc'];
+        return `(${[...new Set(senderClauses)].join(' OR ')})`;
+    }
+
+    private toGmailAfterDate(sinceDate: Date | string): string {
+        // Gmail 'after:' excludes the specified date, so subtract 1 day to include target date.
+        const adjustedDate = new Date(sinceDate);
+        adjustedDate.setDate(adjustedDate.getDate() - 1);
+        return adjustedDate.toISOString().split('T')[0].replace(/-/g, '/');
+    }
+
+    /**
+     * Fetch full Gmail messages for an arbitrary search query (with pagination).
+     */
+    async fetchEmailsByQuery(query: string, maxResults: number = 500): Promise<any[]> {
         try {
             const gmail = this.getGmailClient();
-
-            // Format date for Gmail search: YYYY/MM/DD
-            // Subtract 1 day from sinceDate to ensure we include the start date itself
-            const adjustedDate = new Date(sinceDate);
-            adjustedDate.setDate(adjustedDate.getDate() - 1);
-            const dateStr = adjustedDate.toISOString().split('T')[0].replace(/-/g, '/');
-
-            // Build query from configured HDFC sender filters.
-            // Keep subject open because HDFC templates/subjects vary and strict subject filters skip valid transactions.
-            // 'after:' excludes the specified date, so we subtract 1 day above to include our target date.
-            const hdfcFilters = gmailConfig.bankEmailFilters?.['HDFC Bank'];
-            const fromList = Array.isArray(hdfcFilters?.from) ? hdfcFilters.from.filter(Boolean) : [];
-
-            const senderClauses = [...fromList.map(sender => `from:${sender}`), 'from:hdfc'];
-            const fromQuery = `(${[...new Set(senderClauses)].join(' OR ')})`;
-
-            const query = `${fromQuery} after:${dateStr}`;
             console.log('Gmail search query:', query);
 
-            // List messages
-            const response = await gmail.users.messages.list({
-                userId: 'me',
-                q: query,
-                maxResults: maxResults
-            });
+            const messageRefs: { id?: string | null }[] = [];
+            let pageToken: string | undefined;
 
-            const messages = response.data.messages || [];
-            console.log(`Found ${messages.length} HDFC UPI transaction emails since ${dateStr}`);
+            while (messageRefs.length < maxResults) {
+                const pageSize = Math.min(100, maxResults - messageRefs.length);
+                const response = await gmail.users.messages.list({
+                    userId: 'me',
+                    q: query,
+                    maxResults: pageSize,
+                    pageToken
+                });
 
-            if (messages.length === 0) {
+                const pageMessages = response.data.messages || [];
+                messageRefs.push(...pageMessages);
+                pageToken = response.data.nextPageToken || undefined;
+
+                if (!pageToken || pageMessages.length === 0) {
+                    break;
+                }
+            }
+
+            console.log(`Found ${messageRefs.length} Gmail messages for query`);
+
+            if (messageRefs.length === 0) {
                 return [];
             }
 
-            // Fetch full message details in parallel
-            const emailPromises = messages.map(msg =>
-                gmail.users.messages.get({
-                    userId: 'me',
-                    id: msg.id || '',
-                    format: 'full'
-                })
-            );
+            // Fetch full messages in small batches to avoid rate limits
+            const fullMessages: any[] = [];
+            const batchSize = 25;
+            for (let i = 0; i < messageRefs.length; i += batchSize) {
+                const batch = messageRefs.slice(i, i + batchSize);
+                const batchResults = await Promise.all(
+                    batch.map((msg) =>
+                        gmail.users.messages.get({
+                            userId: 'me',
+                            id: msg.id || '',
+                            format: 'full'
+                        })
+                    )
+                );
+                fullMessages.push(...batchResults.map((m) => m.data));
+            }
 
-            const fullMessages = await Promise.all(emailPromises);
-            return fullMessages.map(m => m.data);
+            return fullMessages;
+        } catch (error) {
+            console.error('Error fetching emails by query:', error);
+            throw new Error('Failed to fetch emails from Gmail');
+        }
+    }
 
+    // Fetch emails since a specific date
+    async fetchEmailsSince(userId: number, sinceDate: Date | string, maxResults: number = 500): Promise<any[]> {
+        try {
+            const dateStr = this.toGmailAfterDate(sinceDate);
+            const fromQuery = this.buildHdfcFromQuery();
+            // Keep subject open because HDFC templates/subjects vary.
+            const query = `${fromQuery} after:${dateStr}`;
+            return await this.fetchEmailsByQuery(query, maxResults);
         } catch (error) {
             console.error('Error fetching emails since date:', error);
             throw new Error('Failed to fetch emails from Gmail');
         }
+    }
+
+    /**
+     * Fetch salary / deposit-credit style HDFC emails since a date.
+     * Targets NEFT salary deposit alerts that normal UPI-heavy sync may miss.
+     */
+    async fetchSalaryDepositEmails(sinceDate: Date | string, maxResults: number = 200): Promise<any[]> {
+        const dateStr = this.toGmailAfterDate(sinceDate);
+        const fromQuery = this.buildHdfcFromQuery();
+        // Body/subject tokens from HDFC "New Deposit Alert" salary mails
+        const contentQuery = [
+            '"TATA CONSULTANCY SERVICES LIMITED"',
+            '"TATA CONSULTANCY"',
+            '"NEFT Cr"',
+            '"Amount received"',
+            'subject:Deposit'
+        ].join(' OR ');
+
+        const query = `${fromQuery} after:${dateStr} (${contentQuery})`;
+        return this.fetchEmailsByQuery(query, maxResults);
     }
 
     // Fetch emails with filters (legacy method)

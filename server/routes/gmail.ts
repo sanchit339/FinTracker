@@ -268,6 +268,54 @@ router.post('/sync-all', authenticateToken, async (req: Request, res: Response) 
     }
 });
 
+// Backfill older emails (salary deposit alerts and/or all HDFC alerts from a date)
+// Body: { since?: 'YYYY-MM-DD', mode?: 'salary' | 'all' }
+router.post('/sync-backfill', authenticateToken, async (req: Request, res: Response) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+
+        const { since, mode } = req.body || {};
+        const syncMode = mode === 'all' ? 'all' : 'salary';
+
+        // Default: April 1 of current year (covers late-April salary onwards for this issue)
+        const now = new Date();
+        let sinceDate = new Date(now.getFullYear(), 3, 1); // month index 3 = April
+        if (typeof since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(since)) {
+            const parsed = new Date(`${since}T00:00:00+05:30`);
+            if (!Number.isNaN(parsed.getTime())) {
+                sinceDate = parsed;
+            }
+        }
+
+        const results = await syncService.backfillFromDate(userId, sinceDate, { mode: syncMode });
+        res.json(results);
+    } catch (error: any) {
+        console.error('Sync-backfill endpoint error:', error);
+
+        if (error.message === 'Gmail not connected') {
+            return res.status(403).json({
+                error: 'Gmail not connected',
+                details: error.message
+            });
+        }
+
+        if (error.message.includes('refresh token') || error.message.includes('invalid_grant')) {
+            return res.status(401).json({
+                error: 'Gmail session expired',
+                details: error.message
+            });
+        }
+
+        res.status(500).json({
+            error: 'Failed to backfill emails',
+            details: error.message
+        });
+    }
+});
+
 // Get sync status
 router.get('/sync/status', authenticateToken, async (req: Request, res: Response) => {
     try {

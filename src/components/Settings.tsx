@@ -178,6 +178,47 @@ function Settings() {
         }
     };
 
+    // Pull older salary / NEFT deposit alerts (e.g. TATA credits) that normal sync missed
+    const syncSalaryBackfill = async () => {
+        const defaultSince = `${new Date().getFullYear()}-04-01`;
+        if (!confirm(
+            `This will search Gmail for HDFC salary/deposit emails (TATA / NEFT Cr / Deposit Alert) since ${defaultSince} and add any missing transactions.\n\nExisting transactions are not deleted. Continue?`
+        )) return;
+
+        try {
+            setLoading(true);
+            setMessage('🔄 Backfilling salary / deposit emails from Gmail...');
+            const token = localStorage.getItem('token');
+            const response = await fetch('/api/gmail/sync-backfill', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    since: defaultSince,
+                    mode: 'salary'
+                })
+            });
+
+            if (response.ok) {
+                const result = await response.json();
+                const msg = result.emailsFound > 0
+                    ? `✅ Salary backfill: found ${result.emailsFound} emails, added ${result.transactionsAdded} new transaction${result.transactionsAdded !== 1 ? 's' : ''}!`
+                    : '✅ Salary backfill: no matching deposit emails found';
+                setMessage(msg);
+            } else {
+                const error = await response.json();
+                throw new Error(error.details || error.error || 'Failed to backfill salary emails');
+            }
+        } catch (error: any) {
+            console.error('Error backfilling salary emails:', error);
+            setMessage(`❌ ${error.message}`);
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const resetSync = async () => {
         if (!confirm('⚠️ This will DELETE all synced transactions! Are you sure?')) return;
 
@@ -287,6 +328,15 @@ function Settings() {
                             <button className="btn btn-primary" onClick={syncAll} disabled={loading} style={{ backgroundColor: '#10B981' }}>
                                 {loading ? 'Syncing...' : '📅 Sync All Month'}
                             </button>
+                            <button
+                                className="btn btn-primary"
+                                onClick={syncSalaryBackfill}
+                                disabled={loading}
+                                style={{ backgroundColor: '#2563EB' }}
+                                title="Fetch older TATA / NEFT deposit salary emails from Gmail"
+                            >
+                                {loading ? 'Syncing...' : '💰 Sync Missing Salary'}
+                            </button>
                             <button className="btn btn-secondary" onClick={disconnectGmail}>
                                 Disconnect Gmail
                             </button>
@@ -299,6 +349,9 @@ function Settings() {
                                 🗑️ Reset Data (Dev Only)
                             </button>
                         </div>
+                        <p className="text-xs text-muted mt-2">
+                            Use <strong>Sync Missing Salary</strong> if TATA / NEFT deposit alerts from earlier months never appeared as income.
+                        </p>
                     </div>
                 ) : (
                     <div className="empty-state">

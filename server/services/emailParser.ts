@@ -27,11 +27,50 @@ export interface EmailParseError {
 }
 
 class EmailParser {
+    private static readonly MONTH_NAME_TO_INDEX: Record<string, number> = {
+        jan: 0, january: 0,
+        feb: 1, february: 1,
+        mar: 2, march: 2,
+        apr: 3, april: 3,
+        may: 4,
+        jun: 5, june: 5,
+        jul: 6, july: 6,
+        aug: 7, august: 7,
+        sep: 8, sept: 8, september: 8,
+        oct: 9, october: 9,
+        nov: 10, november: 10,
+        dec: 11, december: 11
+    };
+
+    private buildDateWithReceivedTime(day: number, monthIndex: number, year: number, receivedAt: Date): Date {
+        // Use DATE from the email body with TIME from Gmail-received timestamp in IST.
+        // This avoids server-timezone (UTC) shifts that can move 17th -> 18th in UI.
+        const istTimeParts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Kolkata',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        }).formatToParts(receivedAt);
+
+        const istHour = parseInt(istTimeParts.find(p => p.type === 'hour')?.value || '0', 10);
+        const istMinute = parseInt(istTimeParts.find(p => p.type === 'minute')?.value || '0', 10);
+        const istSecond = parseInt(istTimeParts.find(p => p.type === 'second')?.value || '0', 10);
+
+        const dateStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const timeStr = `${String(istHour).padStart(2, '0')}:${String(istMinute).padStart(2, '0')}:${String(istSecond).padStart(2, '0')}`;
+        return new Date(`${dateStr}T${timeStr}+05:30`);
+    }
+
     // Parse HDFC Bank transaction emails
-    // Format: "Dear Customer, Rs. 1234.00 has been debited from account xyz to VPA gpay-xxx@okbizaxis on 09-01-26."
+    // Formats covered:
+    // 1) "Rs. 1234.00 has been debited from account xyz to VPA gpay-xxx@okbizaxis on 09-01-26."
+    // 2) UPI credit: "Sender: NAME (VPA: vpa@bank)"
+    // 3) Deposit alert: "Amount received: INR 57,253.00 ... Date: 31-JUL-2026 ... NEFT Cr-...-TATA..."
     parseHDFC(emailData: EmailData): ParsedTransaction | EmailParseError {
         try {
             const { subject, body, receivedAt } = emailData;
+            const haystack = `${subject}\n${body}`;
 
             console.log('=== PARSING HDFC EMAIL ===');
             console.log('Subject:', subject);
@@ -39,18 +78,23 @@ class EmailParser {
             console.log('Email received at:', receivedAt);
 
             const patterns = {
-                // Match: Rs. 123.00 or Rs.INR 1,234.56 or Rs 123
-                amount: /Rs\.?\s*(?:INR\s*)?([,\d]+\.?\d*)/i,
-                // Match: debited, credited, added, withdrawn, deducted
-                type: /(debited|credited|added|withdrawn|deducted)/i,
-                // Match: account number — handles both 'ending 9791' and 'ending in 9791' (new credit format)
-                account: /account\s+(?:ending\s+in\s+|ending\s+)?([A-Z0-9*X]+)/i,
+                // Prefer explicit amount labels used in newer deposit/credit alerts
+                amountLabeled: /(?:Amount\s+received|Amount|Txn\s*Amount|Transaction\s+Amount)\s*[:\-]?\s*(?:Rs\.?\s*)?(?:INR\s*)?([,\d]+(?:\.\d{1,2})?)/i,
+                // Match: Rs. 123.00 or Rs.INR 1,234.56 or INR 57,253.00 or Rs 123
+                amount: /(?:Rs\.?\s*(?:INR\s*)?|INR\s*)([,\d]+(?:\.\d{1,2})?)/i,
+                // Match: debited, credited, added, withdrawn, deducted, deposit, received a credit
+                type: /(debited|credited|withdrawn|deducted|received\s+a\s+credit|credit\s+in\s+your|deposit(?:ed)?|added)/i,
+                // Match: Account: XX9791 | account ending in 9791 | account ending 9791
+                account: /Account\s*[:\-]?\s*((?:XX|X{2,}|[*xX]{2,})?\d{3,})/i,
+                accountEnding: /account\s+(?:ending\s+in\s+|ending\s+)([A-Z0-9*X]+)/i,
                 // Match: everything after "to VPA", "towards VPA" until " on " (debit format)
                 recipient: /(?:to|towards)\s+(?:VPA\s+)?(.+?)(?=\s+on\s+\d)/i,
-                // Match: "Sender: NAME (VPA: vpa@bank)" — new structured credit format
+                // Match: "Sender: NAME (VPA: vpa@bank)" — structured UPI credit format
                 sender: /Sender:\s+([^(\r\n]+?)\s*\(VPA:\s*([^)]+)\)/i,
-                // Match: Avl Bal or Available balance
-                balance: /(?:Avl\s+Bal|Available\s+balance)[:\s]*Rs\.?\s*(?:INR\s*)?([,\d]+\.?\d*)/i
+                // NEFT/IMPS credit reference: NEFT Cr-CITI...-TATA CONSULTANCY SERVICES LIMITED-NAME-REF
+                neftCredit: /(?:NEFT|IMPS|RTGS)\s*Cr[\s\-]+([^\n\r<]+)/i,
+                // Match: Avl Bal / Available Balance with Rs or INR
+                balance: /(?:Avl\s+Bal|Available\s+Balance)\s*[:\-]?\s*(?:Rs\.?\s*)?(?:INR\s*)?([,\d]+(?:\.\d{1,2})?)/i
             };
 
             const transaction: ParsedTransaction = {
@@ -65,8 +109,12 @@ class EmailParser {
                 rawBody: body
             };
 
-            // Extract amount
-            const amountMatch = body.match(patterns.amount) || subject.match(patterns.amount);
+            // Extract amount (labeled first, then generic Rs/INR)
+            const amountMatch =
+                body.match(patterns.amountLabeled) ||
+                subject.match(patterns.amountLabeled) ||
+                body.match(patterns.amount) ||
+                subject.match(patterns.amount);
             if (amountMatch) {
                 transaction.amount = parseFloat(amountMatch[1].replace(/,/g, ''));
                 console.log('✓ Amount:', transaction.amount);
@@ -77,11 +125,20 @@ class EmailParser {
             // Extract type
             const typeMatch = body.match(patterns.type) || subject.match(patterns.type);
             if (typeMatch) {
-                const typeWord = typeMatch[1].toLowerCase();
-                // Map variations to DEBIT/CREDIT
-                if (typeWord === 'debited' || typeWord === 'withdrawn' || typeWord === 'deducted') {
+                const typeWord = typeMatch[1].toLowerCase().replace(/\s+/g, ' ').trim();
+                if (
+                    typeWord === 'debited' ||
+                    typeWord === 'withdrawn' ||
+                    typeWord === 'deducted'
+                ) {
                     transaction.type = 'DEBIT';
-                } else if (typeWord === 'credited' || typeWord === 'added') {
+                } else if (
+                    typeWord === 'credited' ||
+                    typeWord === 'added' ||
+                    typeWord === 'received a credit' ||
+                    typeWord.startsWith('credit in your') ||
+                    typeWord.startsWith('deposit')
+                ) {
                     transaction.type = 'CREDIT';
                 }
                 console.log('✓ Type:', transaction.type);
@@ -89,32 +146,88 @@ class EmailParser {
                 console.log('✗ Type not found');
             }
 
-            // Extract account number
-            const accountMatch = body.match(patterns.account) || subject.match(patterns.account);
+            // Subject/body deposit alert fallback
+            if (!transaction.type) {
+                const lower = haystack.toLowerCase();
+                if (
+                    lower.includes('deposit alert') ||
+                    lower.includes('new deposit') ||
+                    lower.includes('amount received') ||
+                    lower.includes('neft cr') ||
+                    lower.includes('imps cr') ||
+                    lower.includes('rtgs cr')
+                ) {
+                    transaction.type = 'CREDIT';
+                    console.log('✓ Type inferred as CREDIT (deposit/credit alert)');
+                } else if (lower.includes('debited') || lower.includes('withdrawn')) {
+                    transaction.type = 'DEBIT';
+                    console.log('✓ Type inferred as DEBIT');
+                }
+            }
+
+            // Salary / employer credits must always be CREDIT income.
+            const salaryHint = haystack.toLowerCase();
+            if (
+                salaryHint.includes('salary') ||
+                salaryHint.includes('tata consultancy') ||
+                salaryHint.includes('neft cr') ||
+                salaryHint.includes('imps cr') ||
+                salaryHint.includes('imps-cr') ||
+                /salary\s*(credit|cr|credited)/i.test(salaryHint)
+            ) {
+                transaction.type = 'CREDIT';
+                console.log('✓ Type forced to CREDIT (salary/income hint)');
+            }
+
+            // Extract account number — prefer labeled Account: XX9791 over loose matches
+            const accountMatch =
+                body.match(patterns.account) ||
+                body.match(patterns.accountEnding) ||
+                subject.match(patterns.account);
             if (accountMatch) {
-                transaction.accountNumber = accountMatch[1];
-                console.log('✓ Account:', transaction.accountNumber);
+                const accountValue = accountMatch[1].trim();
+                // Guard against false positives like "balance"
+                if (!/^(balance|details|number|no)$/i.test(accountValue)) {
+                    transaction.accountNumber = accountValue;
+                    console.log('✓ Account:', transaction.accountNumber);
+                } else {
+                    console.log('✗ Account false positive ignored:', accountValue);
+                }
             } else {
                 console.log('✗ Account not found');
             }
 
             // Extract recipient/merchant
             // Debit format: 'towards VPA vpa@bank on DD-MM-YY'
-            // Credit format (new): 'Sender: NAME (VPA: vpa@bank)'
+            // UPI credit: 'Sender: NAME (VPA: vpa@bank)'
+            // NEFT salary credit: 'Reference Details: NEFT Cr-...-TATA CONSULTANCY...'
             const recipientMatch = body.match(patterns.recipient);
             const senderMatch = body.match(patterns.sender);
+            const neftCreditMatch = body.match(patterns.neftCredit);
 
             if (recipientMatch) {
-                transaction.merchant = recipientMatch[1];
-                transaction.description = `${transaction.type === 'DEBIT' ? 'Payment to' : 'Payment from'} ${recipientMatch[1]}`;
+                transaction.merchant = recipientMatch[1].trim();
+                transaction.description = `${transaction.type === 'DEBIT' ? 'Payment to' : 'Payment from'} ${transaction.merchant}`;
                 console.log('✓ Merchant (recipient):', transaction.merchant);
             } else if (senderMatch) {
-                // New credit email format: extract sender name + VPA
                 const senderName = senderMatch[1].trim();
                 const senderVpa = senderMatch[2].trim();
                 transaction.merchant = `${senderName} (${senderVpa})`;
                 transaction.description = `Payment from ${senderName} (${senderVpa})`;
                 console.log('✓ Merchant (sender):', transaction.merchant);
+            } else if (neftCreditMatch) {
+                // Example: CITI0100000-TATA CONSULTANCY SERVICES LIMITED-SANCHIT BHARAT INGALE-CITIN...
+                const ref = neftCreditMatch[1].trim();
+                const parts = ref.split('-').map((part) => part.trim()).filter(Boolean);
+                // Prefer the first long alpha token group that looks like an organization/person name
+                const namePart =
+                    parts.find((part) => /tata|consultancy|limited|ltd|pvt|private|services/i.test(part)) ||
+                    parts.find((part) => /[A-Za-z]{4,}/.test(part) && !/^[A-Z]{4}\d/.test(part)) ||
+                    parts[1] ||
+                    ref;
+                transaction.merchant = namePart;
+                transaction.description = `Payment from ${namePart}`;
+                console.log('✓ Merchant (NEFT/IMPS credit):', transaction.merchant);
             } else {
                 transaction.description = subject || 'HDFC Transaction';
                 console.log('✗ Merchant not found, using subject');
@@ -128,50 +241,50 @@ class EmailParser {
             }
 
             // Extract transaction date from email body.
-            // HDFC templates vary (DD-MM-YY, DD-MM-YYYY, DD/MM/YY, DD/MM/YYYY).
-            const datePatterns = [
-                /on\s+(\d{2})-(\d{2})-(\d{2,4})/i,
-                /on\s+(\d{2})\/(\d{2})\/(\d{2,4})/i,
-                /dated?\s+(\d{2})-(\d{2})-(\d{2,4})/i,
-                /dated?\s+(\d{2})\/(\d{2})\/(\d{2,4})/i,
-                // New credit email format: 'a. Date: 23-07-26'
-                /[Dd]ate[:\s]+(\d{2})-(\d{2})-(\d{2,4})/,
-                /[Dd]ate[:\s]+(\d{2})\/(\d{2})\/(\d{2,4})/
+            // Supports numeric months and month names: 31-JUL-2026, 31/07/2026, 23-07-26
+            const datePatterns: RegExp[] = [
+                /on\s+(\d{1,2})-(\d{1,2})-(\d{2,4})/i,
+                /on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i,
+                /dated?\s+(\d{1,2})-(\d{1,2})-(\d{2,4})/i,
+                /dated?\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i,
+                /Date\s*[:\-]?\s*(\d{1,2})-(\d{1,2})-(\d{2,4})/i,
+                /Date\s*[:\-]?\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i,
+                // Deposit alert format: Date: 31-JUL-2026
+                /Date\s*[:\-]?\s*(\d{1,2})-([A-Za-z]{3,9})-(\d{2,4})/i,
+                /Date\s*[:\-]?\s*(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{2,4})/i,
+                /on\s+(\d{1,2})-([A-Za-z]{3,9})-(\d{2,4})/i
             ];
 
             let transactionDate: Date | null = null;
             for (const pattern of datePatterns) {
                 const dateMatch = body.match(pattern);
-                if (dateMatch) {
-                    const day = parseInt(dateMatch[1]);
-                    const month = parseInt(dateMatch[2]) - 1; // JS months are 0-indexed
-                    let year = parseInt(dateMatch[3], 10);
+                if (!dateMatch) continue;
 
-                    // Convert 2-digit year to 4-digit (26 -> 2026). Keep 4-digit as-is.
-                    if (year < 100) {
-                        year = year < 50 ? 2000 + year : 1900 + year;
+                const day = parseInt(dateMatch[1], 10);
+                const monthToken = dateMatch[2];
+                let year = parseInt(dateMatch[3], 10);
+
+                let monthIndex: number;
+                if (/^\d+$/.test(monthToken)) {
+                    monthIndex = parseInt(monthToken, 10) - 1;
+                } else {
+                    monthIndex = EmailParser.MONTH_NAME_TO_INDEX[monthToken.toLowerCase()];
+                    if (monthIndex === undefined) {
+                        continue;
                     }
-
-                    // Use DATE from the email body with TIME from Gmail-received timestamp in IST.
-                    // This avoids server-timezone (UTC) shifts that can move 17th -> 18th in UI.
-                    const istTimeParts = new Intl.DateTimeFormat('en-GB', {
-                        timeZone: 'Asia/Kolkata',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                        hour12: false
-                    }).formatToParts(receivedAt);
-
-                    const istHour = parseInt(istTimeParts.find(p => p.type === 'hour')?.value || '0', 10);
-                    const istMinute = parseInt(istTimeParts.find(p => p.type === 'minute')?.value || '0', 10);
-                    const istSecond = parseInt(istTimeParts.find(p => p.type === 'second')?.value || '0', 10);
-
-                    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                    const timeStr = `${String(istHour).padStart(2, '0')}:${String(istMinute).padStart(2, '0')}:${String(istSecond).padStart(2, '0')}`;
-                    transactionDate = new Date(`${dateStr}T${timeStr}+05:30`);
-                    console.log('✓ Transaction Date (from email body + received time):', transactionDate.toISOString());
-                    break;
                 }
+
+                if (year < 100) {
+                    year = year < 50 ? 2000 + year : 1900 + year;
+                }
+
+                if (day < 1 || day > 31 || monthIndex < 0 || monthIndex > 11) {
+                    continue;
+                }
+
+                transactionDate = this.buildDateWithReceivedTime(day, monthIndex, year, receivedAt);
+                console.log('✓ Transaction Date (from email body + received time):', transactionDate.toISOString());
+                break;
             }
 
             // Use parsed date if found, otherwise fallback to email received time
@@ -188,7 +301,6 @@ class EmailParser {
                 const errorMsg = `Missing required fields: ${missingFields.join(', ')}. Body preview: ${body.substring(0, 200)}`;
                 console.log('✗ PARSING FAILED -', errorMsg);
 
-                // Return error details instead of null for better debugging
                 return {
                     error: true,
                     errorMessage: errorMsg,
@@ -250,9 +362,21 @@ class EmailParser {
             return 'Rent';
         }
 
-        // Credit Card Bill
-        if (desc.includes('cred') || desc.includes('credit card') ||
-            desc.includes('cc bill') || desc.includes('card payment')) {
+        // Salary/Income — check early so UPI/NEFT salary is not mislabeled
+        // as Digital Payments, and so "credited" is not caught by Credit Card Bill.
+        if (desc.includes('salary') ||
+            desc.includes('tata consultancy') ||
+            desc.includes('tata consultancy services') ||
+            desc.includes('payment received') ||
+            (desc.includes('income') && !desc.includes('credit card'))) {
+            return 'Salary';
+        }
+
+        // Credit Card Bill — avoid matching "credited" via short "cred" substring
+        if (desc.includes('credit card') ||
+            desc.includes('cc bill') ||
+            desc.includes('card payment') ||
+            (desc.includes('cred') && !desc.includes('credit') && !desc.includes('credited'))) {
             return 'Credit Card Bill';
         }
 
@@ -320,11 +444,9 @@ class EmailParser {
             return 'Healthcare';
         }
 
-        // Salary/Income
-        if (desc.includes('salary') || desc.includes('credited') ||
-            desc.includes('income') || desc.includes('payment received') ||
-            desc.includes('tata consultancy services')) {
-            return 'Salary';
+        // Generic credit wording only after specific rules
+        if (desc.includes('credited')) {
+            return 'Other Income';
         }
 
         return 'Uncategorized';
