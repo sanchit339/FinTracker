@@ -217,7 +217,12 @@ router.post('/sync', authenticateToken, async (req: Request, res: Response) => {
             });
         }
 
-        if (error.message.includes('refresh token') || error.message.includes('invalid_grant')) {
+        if (
+            error.message.includes('refresh token') ||
+            error.message.includes('invalid_grant') ||
+            error.message.includes('session expired') ||
+            error.message.includes('revoked')
+        ) {
             return res.status(401).json({
                 error: 'Gmail session expired',
                 details: error.message
@@ -254,7 +259,12 @@ router.post('/sync-all', authenticateToken, async (req: Request, res: Response) 
             });
         }
 
-        if (error.message.includes('refresh token') || error.message.includes('invalid_grant')) {
+        if (
+            error.message.includes('refresh token') ||
+            error.message.includes('invalid_grant') ||
+            error.message.includes('session expired') ||
+            error.message.includes('revoked')
+        ) {
             return res.status(401).json({
                 error: 'Gmail session expired',
                 details: error.message
@@ -302,7 +312,12 @@ router.post('/sync-backfill', authenticateToken, async (req: Request, res: Respo
             });
         }
 
-        if (error.message.includes('refresh token') || error.message.includes('invalid_grant')) {
+        if (
+            error.message.includes('refresh token') ||
+            error.message.includes('invalid_grant') ||
+            error.message.includes('session expired') ||
+            error.message.includes('revoked')
+        ) {
             return res.status(401).json({
                 error: 'Gmail session expired',
                 details: error.message

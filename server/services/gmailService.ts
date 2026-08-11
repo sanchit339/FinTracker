@@ -13,8 +13,69 @@ class GmailService {
         );
     }
 
+    private assertOAuthConfigured(): void {
+        if (!gmailConfig.clientId || !gmailConfig.clientSecret) {
+            throw new Error(
+                'Gmail OAuth is not configured. Set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET on the server.'
+            );
+        }
+    }
+
+    /**
+     * Turn Google API / OAuth errors into actionable messages for the UI.
+     */
+    private formatGmailError(error: any, fallback: string): Error {
+        const status = error?.response?.status || error?.code;
+        const apiMessage =
+            error?.response?.data?.error?.message ||
+            error?.response?.data?.error_description ||
+            error?.errors?.[0]?.message ||
+            error?.message ||
+            '';
+
+        const lower = String(apiMessage).toLowerCase();
+
+        if (
+            status === 401 ||
+            lower.includes('invalid_grant') ||
+            lower.includes('invalid credentials') ||
+            lower.includes('login required') ||
+            (lower.includes('auth') && lower.includes('error'))
+        ) {
+            return new Error(
+                'Gmail session expired or revoked (invalid_grant). Disconnect Gmail in Settings and connect again.'
+            );
+        }
+
+        if (status === 403) {
+            if (lower.includes('access_not_configured') || lower.includes('gmail api')) {
+                return new Error('Gmail API is not enabled on this Google Cloud project.');
+            }
+            if (lower.includes('insufficient') || lower.includes('permission')) {
+                return new Error('Gmail permission missing. Reconnect Gmail and approve all requested access.');
+            }
+            return new Error(`Gmail access denied: ${apiMessage || '403 Forbidden'}`);
+        }
+
+        if (status === 429 || lower.includes('rate limit') || lower.includes('quota')) {
+            return new Error('Gmail rate limit hit. Wait a minute and try again with a smaller backfill.');
+        }
+
+        if (lower.includes('invalid_request') || lower.includes('failed precondition')) {
+            return new Error(`Gmail request invalid: ${apiMessage}`);
+        }
+
+        if (apiMessage) {
+            return new Error(`${fallback}: ${apiMessage}`);
+        }
+
+        return new Error(fallback);
+    }
+
     // Generate OAuth URL for user authorization with state
     getAuthUrl(userId: number): string {
+        this.assertOAuthConfigured();
+
         // Encode the userId into the state parameter securely
         const state = Buffer.from(JSON.stringify({ userId })).toString('base64');
 
@@ -29,16 +90,18 @@ class GmailService {
     // Exchange authorization code for tokens
     async getTokensFromCode(code: string): Promise<any> {
         try {
+            this.assertOAuthConfigured();
             const { tokens } = await this.oauth2Client.getToken(code);
             return tokens;
         } catch (error) {
             console.error('Error getting tokens from code:', error);
-            throw new Error('Failed to exchange authorization code');
+            throw this.formatGmailError(error, 'Failed to exchange authorization code');
         }
     }
 
     // Set refresh token for user
     setRefreshToken(refreshToken: string): void {
+        this.assertOAuthConfigured();
         this.oauth2Client.setCredentials({
             refresh_token: refreshToken
         });
@@ -46,6 +109,7 @@ class GmailService {
 
     // Get Gmail API client
     getGmailClient() {
+        this.assertOAuthConfigured();
         return google.gmail({ version: 'v1', auth: this.oauth2Client });
     }
 
@@ -100,40 +164,61 @@ class GmailService {
 
             // Fetch full messages in small batches to avoid rate limits
             const fullMessages: any[] = [];
-            const batchSize = 25;
+            const batchSize = 10;
             for (let i = 0; i < messageRefs.length; i += batchSize) {
                 const batch = messageRefs.slice(i, i + batchSize);
                 const batchResults = await Promise.all(
-                    batch.map((msg) =>
-                        gmail.users.messages.get({
-                            userId: 'me',
-                            id: msg.id || '',
-                            format: 'full'
-                        })
-                    )
+                    batch.map(async (msg) => {
+                        try {
+                            return await gmail.users.messages.get({
+                                userId: 'me',
+                                id: msg.id || '',
+                                format: 'full'
+                            });
+                        } catch (err) {
+                            console.error(`Failed to fetch message ${msg.id}:`, err);
+                            return null;
+                        }
+                    })
                 );
-                fullMessages.push(...batchResults.map((m) => m.data));
+                for (const result of batchResults) {
+                    if (result?.data) {
+                        fullMessages.push(result.data);
+                    }
+                }
+            }
+
+            if (fullMessages.length === 0 && messageRefs.length > 0) {
+                throw new Error(
+                    'Gmail found messages but none could be downloaded. Reconnect Gmail and try again.'
+                );
             }
 
             return fullMessages;
-        } catch (error) {
-            console.error('Error fetching emails by query:', error);
-            throw new Error('Failed to fetch emails from Gmail');
+        } catch (error: any) {
+            console.error('Error fetching emails by query:', error?.response?.data || error);
+            // Don't double-wrap our own errors
+            if (
+                error?.message?.includes('Gmail session expired') ||
+                error?.message?.includes('Gmail OAuth is not configured') ||
+                error?.message?.includes('Gmail API is not enabled') ||
+                error?.message?.includes('Gmail access denied') ||
+                error?.message?.includes('Gmail rate limit') ||
+                error?.message?.includes('Gmail found messages but none')
+            ) {
+                throw error;
+            }
+            throw this.formatGmailError(error, 'Failed to fetch emails from Gmail');
         }
     }
 
     // Fetch emails since a specific date
     async fetchEmailsSince(userId: number, sinceDate: Date | string, maxResults: number = 500): Promise<any[]> {
-        try {
-            const dateStr = this.toGmailAfterDate(sinceDate);
-            const fromQuery = this.buildHdfcFromQuery();
-            // Keep subject open because HDFC templates/subjects vary.
-            const query = `${fromQuery} after:${dateStr}`;
-            return await this.fetchEmailsByQuery(query, maxResults);
-        } catch (error) {
-            console.error('Error fetching emails since date:', error);
-            throw new Error('Failed to fetch emails from Gmail');
-        }
+        const dateStr = this.toGmailAfterDate(sinceDate);
+        const fromQuery = this.buildHdfcFromQuery();
+        // Keep subject open because HDFC templates/subjects vary.
+        const query = `${fromQuery} after:${dateStr}`;
+        return this.fetchEmailsByQuery(query, maxResults);
     }
 
     /**
@@ -144,12 +229,12 @@ class GmailService {
         const dateStr = this.toGmailAfterDate(sinceDate);
         const fromQuery = this.buildHdfcFromQuery();
         // Body/subject tokens from HDFC "New Deposit Alert" salary mails
+        // Keep operators simple — Gmail can reject overly complex/invalid queries.
         const contentQuery = [
             '"TATA CONSULTANCY SERVICES LIMITED"',
-            '"TATA CONSULTANCY"',
             '"NEFT Cr"',
             '"Amount received"',
-            'subject:Deposit'
+            'subject:("Deposit Alert" OR Deposit)'
         ].join(' OR ');
 
         const query = `${fromQuery} after:${dateStr} (${contentQuery})`;

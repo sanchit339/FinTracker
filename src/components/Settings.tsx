@@ -138,7 +138,7 @@ function Settings() {
                 setMessage(msg);
             } else {
                 const error = await response.json();
-                throw new Error(error.details || 'Failed to sync');
+                throw new Error(error.details || error.error || 'Failed to sync');
             }
         } catch (error: any) {
             console.error('Error syncing:', error);
