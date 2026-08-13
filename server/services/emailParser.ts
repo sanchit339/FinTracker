@@ -388,7 +388,12 @@ class EmailParser {
             desc.includes('hotel') ||
             desc.includes('sangita maruti pujari') ||
             desc.includes('radhakrushna shamrao mahadik') ||
-            desc.includes('sudhakar chandrakant khobrekar')) {
+            desc.includes('sudhakar chandrakant khobrekar') ||
+            desc.includes('new guru snacks centre') ||
+            desc.includes('guru snacks') ||
+            desc.includes('sunita laxman dhanawade') ||
+            desc.includes('dhanawade') ||
+            desc.includes('zepto')) {
             return 'Food & Dining';
         }
 
