@@ -3,6 +3,69 @@ import {
   PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer,
   AreaChart, Area, XAxis, YAxis, CartesianGrid, BarChart, Bar, Legend
 } from 'recharts';
+import './Analytics.css';
+
+const FIXED_CATEGORIES = new Set(['Rent', 'Food & Dining']);
+
+function currentMonthKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function categoryAmount(amount: number | string): number {
+  return typeof amount === 'string' ? parseFloat(amount) || 0 : amount || 0;
+}
+
+function formatAxisRupee(value: number): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  if (abs >= 10_000_000) return `${sign}₹${Number((abs / 10_000_000).toFixed(1))}Cr`;
+  if (abs >= 100_000) return `${sign}₹${Number((abs / 100_000).toFixed(1))}L`;
+  if (abs >= 1000) return `${sign}₹${Number((abs / 1000).toFixed(1))}k`;
+  return `${sign}₹${Math.round(abs)}`;
+}
+
+function fillMonthGaps(trends: MonthlyTrend[]): MonthlyTrend[] {
+  if (trends.length < 2) return trends;
+
+  const byKey = new Map(trends.map((trend) => [trend.month, trend]));
+  const [startYear, startMonth] = trends[0].month.split('-').map(Number);
+  const [endYear, endMonth] = trends[trends.length - 1].month.split('-').map(Number);
+  const filled: MonthlyTrend[] = [];
+
+  let year = startYear;
+  let month = startMonth;
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    const key = `${year}-${String(month).padStart(2, '0')}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      filled.push(existing);
+    } else {
+      filled.push({
+        month: key,
+        label: new Date(year, month - 1, 1).toLocaleDateString('en-IN', {
+          month: 'short',
+          year: 'numeric'
+        }),
+        income: 0,
+        expenses: 0,
+        savings: 0,
+        invested: 0,
+        incomeCount: 0,
+        expenseCount: 0,
+        totalTransactions: 0
+      });
+    }
+
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+
+  return filled;
+}
 
 type ViewMode = 'overview' | 'month';
 
@@ -89,74 +152,60 @@ function Analytics() {
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
+  const [error, setError] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    if (viewMode === 'overview') {
-      fetchOverview();
-    } else {
-      fetchMonthAnalytics();
-    }
-  }, [viewMode, selectedMonth]);
+    const controller = new AbortController();
+    const token = localStorage.getItem('token');
 
-  const fetchOverview = async () => {
-    try {
-      setLoading(true);
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/analytics/overview', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+    const load = async () => {
+      try {
+        setLoading(true);
+        setError('');
 
-      if (response.ok) {
-        const data = await response.json();
-        setOverview(data);
-      } else {
-        setOverview(null);
+        if (viewMode === 'overview') {
+          const response = await fetch('/api/analytics/overview', {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal
+          });
+
+          if (!response.ok) {
+            throw new Error('Failed to load analytics overview');
+          }
+
+          setOverview(await response.json());
+          return;
+        }
+
+        const response = await fetch(`/api/analytics/stats?month=${encodeURIComponent(selectedMonth)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal
+        });
+
+        if (!response.ok) {
+          throw new Error('Failed to load month analytics');
+        }
+
+        setAnalytics(await response.json());
+      } catch (loadError) {
+        if (controller.signal.aborted) return;
+        console.error('Error fetching analytics:', loadError);
+        setError(loadError instanceof Error ? loadError.message : 'Unable to load analytics');
+        if (viewMode !== 'overview') {
+          setAnalytics(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
-    } catch (error) {
-      console.error('Error fetching analytics overview:', error);
-      setOverview(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
 
-  const fetchMonthAnalytics = async () => {
-    try {
-      setLoading(true);
-      const token = localStorage.getItem('token');
-
-      const [yearStr, monthStr] = selectedMonth.split('-');
-      const year = parseInt(yearStr, 10);
-      const month = parseInt(monthStr, 10);
-      const startDate = new Date(year, month - 1, 1);
-      const endDate = new Date(year, month, 0, 23, 59, 59);
-
-      const params = new URLSearchParams({
-        startDate: startDate.toISOString(),
-        endDate: endDate.toISOString()
-      });
-
-      const response = await fetch(`/api/analytics/stats?${params}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setAnalytics(data);
-      } else {
-        setAnalytics(null);
-      }
-    } catch (error) {
-      console.error('Error fetching analytics:', error);
-      setAnalytics(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+    load();
+    return () => controller.abort();
+  }, [viewMode, selectedMonth, reloadKey]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -285,611 +334,69 @@ function Analytics() {
     setViewMode('month');
   };
 
-  const sharedStyles = `
-        .analytics-page {
-          padding: var(--spacing-xl);
-          max-width: 1400px;
-          margin: 0 auto;
-        }
-
-        .page-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-bottom: var(--spacing-xl);
-          flex-wrap: wrap;
-          gap: var(--spacing-md);
-        }
-
-        .header-content h1 {
-          font-size: 2rem;
-          font-weight: 700;
-          color: var(--text-primary);
-          margin: 0 0 0.25rem 0;
-        }
-
-        .subtitle {
-          color: var(--text-secondary);
-          font-size: var(--font-size-md);
-          margin: 0;
-        }
-
-        .header-controls {
-          display: flex;
-          align-items: center;
-          gap: var(--spacing-md);
-          flex-wrap: wrap;
-        }
-
-        .view-toggle {
-          display: flex;
-          background: white;
-          border: 1px solid var(--border-color);
-          border-radius: var(--radius-lg);
-          overflow: hidden;
-        }
-
-        .view-toggle button {
-          border: none;
-          background: transparent;
-          padding: 0.6rem 1rem;
-          font-size: var(--font-size-sm);
-          font-weight: 600;
-          color: var(--text-secondary);
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-
-        .view-toggle button.active {
-          background: #111827;
-          color: white;
-        }
-
-        .view-toggle button:hover:not(.active) {
-          background: #F9FAFB;
-          color: var(--text-primary);
-        }
-
-        .month-selector {
-          display: flex;
-          align-items: center;
-          gap: var(--spacing-sm);
-          padding: var(--spacing-sm) var(--spacing-md);
-          background: white;
-          border: 1px solid var(--border-color);
-          border-radius: var(--radius-lg);
-        }
-
-        .month-selector label {
-          font-size: var(--font-size-sm);
-          font-weight: 500;
-          color: var(--text-secondary);
-        }
-
-        .month-input {
-          border: none;
-          background: none;
-          font-size: var(--font-size-md);
-          font-weight: 600;
-          color: var(--text-primary);
-          cursor: pointer;
-        }
-
-        .month-input:focus {
-          outline: none;
-        }
-
-        .summary-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-          gap: var(--spacing-lg);
-          margin-bottom: var(--spacing-xl);
-        }
-
-        .summary-card {
-          background: white;
-          padding: var(--spacing-lg);
-          border-radius: var(--radius-lg);
-          border: 1px solid var(--border-color);
-          display: flex;
-          align-items: center;
-          gap: var(--spacing-md);
-        }
-
-        .summary-card.savings {
-          background: linear-gradient(135deg, #F0FDF4 0%, #DCFCE7 100%);
-          border-color: #BBF7D0;
-        }
-
-        .summary-card.avg-spending {
-          background: linear-gradient(135deg, #FEF2F2 0%, #FEE2E2 100%);
-          border-color: #FECACA;
-        }
-
-        .summary-card.top-category {
-          background: linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%);
-          border-color: #BFDBFE;
-        }
-
-        .summary-card.transactions {
-          background: linear-gradient(135deg, #F5F3FF 0%, #EDE9FE 100%);
-          border-color: #DDD6FE;
-        }
-
-        .summary-card.income {
-          background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%);
-          border-color: #A7F3D0;
-        }
-
-        .summary-icon {
-          width: 56px;
-          height: 56px;
-          border-radius: var(--radius-md);
-          background: white;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 1.75rem;
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-          flex-shrink: 0;
-        }
-
-        .summary-content {
-          flex: 1;
-          min-width: 0;
-        }
-
-        .summary-label {
-          margin: 0 0 0.25rem 0;
-          font-size: var(--font-size-sm);
-          color: var(--text-secondary);
-          font-weight: 500;
-        }
-
-        .summary-value {
-          margin: 0 0 0.25rem 0;
-          font-size: 1.5rem;
-          font-weight: 700;
-          color: var(--text-primary);
-        }
-
-        .summary-value.positive {
-          color: #16A34A;
-        }
-
-        .summary-value.negative {
-          color: #DC2626;
-        }
-
-        .summary-value-text {
-          margin: 0 0 0.25rem 0;
-          font-size: 1.125rem;
-          font-weight: 700;
-          color: var(--text-primary);
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .summary-meta {
-          margin: 0;
-          font-size: var(--font-size-xs);
-          color: var(--text-secondary);
-        }
-
-        .analytics-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-          gap: var(--spacing-lg);
-        }
-
-        .analytics-card {
-          background: white;
-          border: 1px solid var(--border-color);
-          border-radius: var(--radius-lg);
-          padding: var(--spacing-lg);
-        }
-
-        .card-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-bottom: var(--spacing-lg);
-          padding-bottom: var(--spacing-md);
-          border-bottom: 1px solid var(--border-color);
-        }
-
-        .card-header h3 {
-          margin: 0;
-          font-size: 1.25rem;
-          font-weight: 700;
-          color: var(--text-primary);
-        }
-
-        .badge {
-          padding: 0.25rem 0.75rem;
-          background: #F3F4F6;
-          color: var(--text-secondary);
-          border-radius: var(--radius-md);
-          font-size: var(--font-size-xs);
-          font-weight: 600;
-        }
-
-        .category-list {
-          display: flex;
-          flex-direction: column;
-          gap: var(--spacing-lg);
-        }
-
-        .category-item {
-          position: relative;
-          padding-bottom: var(--spacing-sm);
-        }
-
-        .category-info {
-          display: flex;
-          align-items: center;
-          gap: var(--spacing-sm);
-          margin-bottom: 0.5rem;
-        }
-
-        .category-emoji {
-          font-size: 1.5rem;
-          width: 40px;
-          height: 40px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: #F9FAFB;
-          border-radius: var(--radius-md);
-        }
-
-        .category-details {
-          flex: 1;
-          min-width: 0;
-        }
-
-        .category-name {
-          display: block;
-          font-weight: 600;
-          color: var(--text-primary);
-          font-size: var(--font-size-md);
-        }
-
-        .category-count {
-          display: block;
-          font-size: var(--font-size-xs);
-          color: var(--text-secondary);
-        }
-
-        .category-stats {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-end;
-          gap: 0.125rem;
-        }
-
-        .category-amount {
-          font-weight: 700;
-          color: var(--text-primary);
-          font-size: var(--font-size-md);
-        }
-
-        .category-percentage {
-          font-size: var(--font-size-xs);
-          color: var(--text-secondary);
-          font-weight: 600;
-        }
-
-        .category-bar {
-          position: absolute;
-          bottom: 0;
-          left: 0;
-          height: 4px;
-          border-radius: 2px;
-          transition: width 0.3s ease;
-        }
-
-        .insights-content {
-          display: flex;
-          flex-direction: column;
-          gap: var(--spacing-lg);
-        }
-
-        .insight-item {
-          display: flex;
-          gap: var(--spacing-md);
-          padding: var(--spacing-md);
-          background: #F9FAFB;
-          border-radius: var(--radius-md);
-        }
-
-        .insight-icon {
-          width: 40px;
-          height: 40px;
-          background: white;
-          border-radius: var(--radius-md);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 1.25rem;
-          flex-shrink: 0;
-        }
-
-        .insight-text {
-          flex: 1;
-        }
-
-        .insight-text h4 {
-          margin: 0 0 0.25rem 0;
-          font-size: var(--font-size-md);
-          font-weight: 600;
-          color: var(--text-primary);
-        }
-
-        .insight-text p {
-          margin: 0;
-          font-size: var(--font-size-sm);
-          color: var(--text-secondary);
-          line-height: 1.5;
-        }
-
-        .empty-message {
-          text-align: center;
-          padding: var(--spacing-xl);
-          color: var(--text-secondary);
-        }
-
-        .page-loading, .empty-state {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          min-height: 400px;
-          gap: var(--spacing-md);
-        }
-
-        .empty-icon {
-          font-size: 4rem;
-          margin-bottom: var(--spacing-md);
-        }
-
-        .empty-state h3 {
-          margin: 0;
-          color: var(--text-primary);
-          font-size: 1.25rem;
-        }
-
-        .empty-state p {
-          margin: 0.5rem 0 0 0;
-          color: var(--text-secondary);
-        }
-
-        .charts-section {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-          gap: var(--spacing-xl);
-          margin-top: var(--spacing-xl);
-        }
-
-        .chart-card {
-          min-height: 450px;
-          background:
-            radial-gradient(circle at 0% 0%, rgba(56, 189, 248, 0.09), transparent 35%),
-            radial-gradient(circle at 100% 100%, rgba(16, 185, 129, 0.08), transparent 35%),
-            #ffffff;
-          border: 1px solid #e5e7eb;
-          border-radius: var(--radius-lg);
-          overflow: hidden;
-          box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
-        }
-
-        .chart-card.full-width {
-          grid-column: 1 / -1;
-        }
-
-        .chart-container {
-          padding: var(--spacing-lg);
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-        }
-
-        .empty-chart {
-          text-align: center;
-          padding: var(--spacing-xl);
-          color: var(--text-secondary);
-        }
-
-        .empty-chart .empty-icon {
-          font-size: 4rem;
-          margin-bottom: var(--spacing-md);
-          opacity: 0.5;
-        }
-
-        .empty-chart p {
-          margin: 0;
-          font-size: var(--font-size-md);
-          font-weight: 500;
-        }
-
-        .months-table-wrap {
-          overflow-x: auto;
-        }
-
-        .months-table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: var(--font-size-sm);
-        }
-
-        .months-table th {
-          text-align: left;
-          padding: 0.75rem 1rem;
-          color: var(--text-secondary);
-          font-weight: 600;
-          border-bottom: 1px solid var(--border-color);
-          white-space: nowrap;
-        }
-
-        .months-table th.num,
-        .months-table td.num {
-          text-align: right;
-        }
-
-        .months-table td {
-          padding: 0.85rem 1rem;
-          border-bottom: 1px solid #F3F4F6;
-          color: var(--text-primary);
-          white-space: nowrap;
-        }
-
-        .months-table tbody tr {
-          cursor: pointer;
-          transition: background 0.12s ease;
-        }
-
-        .months-table tbody tr:hover {
-          background: #F9FAFB;
-        }
-
-        .months-table .month-label {
-          font-weight: 600;
-        }
-
-        .months-table .positive {
-          color: #16A34A;
-          font-weight: 600;
-        }
-
-        .months-table .negative {
-          color: #DC2626;
-          font-weight: 600;
-        }
-
-        .months-table .view-link {
-          color: #2563EB;
-          font-weight: 600;
-          font-size: var(--font-size-xs);
-        }
-
-        @media (max-width: 1200px) {
-          .charts-section {
-            grid-template-columns: 1fr;
-          }
-
-          .chart-card {
-            min-height: 360px;
-          }
-
-          .chart-card.full-width {
-            grid-column: auto;
-          }
-        }
-
-        @media (max-width: 768px) {
-          .analytics-page {
-            padding: var(--spacing-md);
-          }
-
-          .header-content h1 {
-            font-size: 1.5rem;
-          }
-
-          .page-header {
-            flex-direction: column;
-            align-items: stretch;
-          }
-
-          .header-controls {
-            width: 100%;
-            flex-direction: column;
-            align-items: stretch;
-          }
-
-          .view-toggle {
-            width: 100%;
-          }
-
-          .view-toggle button {
-            flex: 1;
-          }
-
-          .month-selector {
-            width: 100%;
-            justify-content: space-between;
-          }
-
-          .analytics-grid,
-          .charts-section,
-          .summary-grid {
-            grid-template-columns: 1fr;
-          }
-
-          .summary-value {
-            font-size: 1.25rem;
-          }
-
-          .chart-container {
-            height: 260px !important;
-          }
-
-          .chart-card {
-            min-height: auto;
-          }
-
-          .months-table {
-            min-width: 540px;
-          }
-
-          .category-item {
-            display: grid;
-            grid-template-columns: auto 1fr auto;
-            grid-template-rows: auto auto;
-            gap: var(--spacing-sm);
-          }
-
-          .category-info {
-            grid-column: 1 / 3;
-          }
-
-          .category-stats {
-            grid-column: 3;
-            grid-row: 1;
-          }
-
-          .category-bar {
-            grid-column: 1 / -1;
-            position: relative;
-          }
-        }
-
-        @media (max-width: 480px) {
-          .summary-card {
-            flex-direction: column;
-            text-align: center;
-          }
-
-          .summary-content {
-            width: 100%;
-          }
-
-          .view-toggle button {
-            padding: 0.55rem 0.5rem;
-            font-size: 0.8rem;
-          }
-        }
-  `;
+  const retryLoad = () => setReloadKey((key) => key + 1);
+
+  const viewToggle = (
+    <div className="view-toggle" role="group" aria-label="Analytics view">
+      <button
+        type="button"
+        className={viewMode === 'overview' ? 'active' : undefined}
+        aria-pressed={viewMode === 'overview'}
+        onClick={() => setViewMode('overview')}
+      >
+        Overview
+      </button>
+      <button
+        type="button"
+        className={viewMode === 'month' ? 'active' : undefined}
+        aria-pressed={viewMode === 'month'}
+        onClick={() => setViewMode('month')}
+      >
+        Month Detail
+      </button>
+    </div>
+  );
+
+  const errorBanner = error ? (
+    <div className="analytics-error" role="alert">
+      <span>{error}</span>
+      <button type="button" className="retry-btn" onClick={retryLoad}>Retry</button>
+    </div>
+  ) : null;
+
+  const monthPicker = viewMode === 'month' ? (
+    <div className="month-selector">
+      <label htmlFor="month">Month:</label>
+      <input
+        type="month"
+        id="month"
+        value={selectedMonth}
+        onChange={(e) => setSelectedMonth(e.target.value)}
+        max={currentMonthKey()}
+        className="month-input"
+      />
+    </div>
+  ) : null;
 
   if (loading) {
     return (
       <div className="analytics-page">
+        <div className="page-header">
+          <div className="header-content">
+            <h1>Monthly Analytics</h1>
+            <p className="subtitle">
+              {viewMode === 'overview' ? 'Overview across all months' : 'Single-month spending insights'}
+            </p>
+          </div>
+          <div className="header-controls">
+            {viewToggle}
+            {monthPicker}
+          </div>
+        </div>
         <div className="page-loading">
           <div className="spinner"></div>
           <p>Loading analytics...</p>
         </div>
-        <style>{sharedStyles}</style>
       </div>
     );
   }
@@ -905,30 +412,43 @@ function Analytics() {
               <p className="subtitle">Overview across all months</p>
             </div>
             <div className="header-controls">
-              <div className="view-toggle">
-                <button className="active" type="button">Overview</button>
-                <button type="button" onClick={() => setViewMode('month')}>Month Detail</button>
-              </div>
+              {viewToggle}
             </div>
           </div>
+          {errorBanner}
           <div className="empty-state">
             <div className="empty-icon">📊</div>
-            <h3>No analytics data available</h3>
-            <p>Sync your Gmail to start seeing insights across months</p>
+            <h3>{error ? 'Could not load analytics' : 'No analytics data available'}</h3>
+            <p>
+              {error
+                ? 'Check your connection and try again'
+                : 'Sync your Gmail to start seeing insights across months'}
+            </p>
+            {error && (
+              <button type="button" className="retry-btn" onClick={retryLoad}>Retry</button>
+            )}
           </div>
-          <style>{sharedStyles}</style>
+
         </div>
       );
     }
 
     const { summary, monthlyTrends, mostSpentCategory, highlights } = overview;
     const fixedBreakdown = (overview.categoryBreakdown || []).filter(
-      cat => cat.category === 'Rent' || cat.category === 'Food & Dining'
+      cat => FIXED_CATEGORIES.has(cat.category)
     );
     const variableBreakdown = (overview.categoryBreakdown || []).filter(
-      cat => cat.category !== 'Rent' && cat.category !== 'Food & Dining'
+      cat => !FIXED_CATEGORIES.has(cat.category)
     );
-    const chartTrends = monthlyTrends.map((m) => ({
+    const pieBreakdown = overview.categoryBreakdown || [];
+    const showComparativeHighlights = summary.monthsWithData > 1;
+    const showWorstSavings = Boolean(
+      showComparativeHighlights
+      && highlights.worstSavingsMonth
+      && highlights.bestSavingsMonth
+      && highlights.worstSavingsMonth.month !== highlights.bestSavingsMonth.month
+    );
+    const chartTrends = fillMonthGaps(monthlyTrends).map((m) => ({
       ...m,
       Income: m.income,
       Expenses: m.expenses,
@@ -946,12 +466,10 @@ function Analytics() {
             </p>
           </div>
           <div className="header-controls">
-            <div className="view-toggle">
-              <button className="active" type="button">Overview</button>
-              <button type="button" onClick={() => setViewMode('month')}>Month Detail</button>
-            </div>
+            {viewToggle}
           </div>
         </div>
+        {errorBanner}
 
         <div className="summary-grid">
           <div className="summary-card income">
@@ -983,11 +501,11 @@ function Analytics() {
             </div>
           </div>
 
-          <div className="summary-card" style={{ background: 'linear-gradient(135deg, #F0FFF4 0%, #DCFCE7 100%)', borderColor: '#86EFAC' }}>
+          <div className="summary-card invested">
             <div className="summary-icon">📈</div>
             <div className="summary-content">
               <p className="summary-label">Total Invested</p>
-              <h3 className="summary-value" style={{ color: '#15803D' }}>{formatCurrency(summary.totalInvested)}</h3>
+              <h3 className="summary-value">{formatCurrency(summary.totalInvested)}</h3>
               <p className="summary-meta">Not counted as expense</p>
             </div>
           </div>
@@ -1020,15 +538,23 @@ function Analytics() {
         </div>
 
         {/* Monthly trend chart */}
-        <div className="charts-section" style={{ marginTop: 0 }}>
+        <div className="charts-section flush-top">
           <div className="analytics-card chart-card full-width">
             <div className="card-header">
               <h3>Month-over-Month Trends</h3>
               <span className="badge">Income vs Expenses</span>
             </div>
-            <div className="chart-container" style={{ height: '380px', position: 'relative' }}>
+            <div className="chart-container tall">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartTrends} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                <BarChart
+                  data={chartTrends}
+                  margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                  onClick={(state) => {
+                    const payload = (state as { activePayload?: Array<{ payload?: MonthlyTrend }> } | undefined)
+                      ?.activePayload?.[0]?.payload;
+                    if (payload?.month) openMonthDetail(payload.month);
+                  }}
+                >
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5EA" />
                   <XAxis
                     dataKey="label"
@@ -1042,12 +568,12 @@ function Analytics() {
                     tickLine={false}
                     tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
                     tickMargin={10}
-                    tickFormatter={(val) => `₹${val >= 1000 ? (val / 1000) + 'k' : val}`}
+                    tickFormatter={formatAxisRupee}
                   />
                   <RechartsTooltip content={<CustomMonthlyTooltip />} cursor={{ fill: 'rgba(0,0,0,0.04)' }} />
                   <Legend />
-                  <Bar dataKey="Income" fill="#2fc98f" radius={[6, 6, 0, 0]} maxBarSize={40} />
-                  <Bar dataKey="Expenses" fill="#ff7a87" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                  <Bar dataKey="Income" fill="#2fc98f" radius={[6, 6, 0, 0]} maxBarSize={40} cursor="pointer" />
+                  <Bar dataKey="Expenses" fill="#ff7a87" radius={[6, 6, 0, 0]} maxBarSize={40} cursor="pointer" />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -1058,7 +584,7 @@ function Analytics() {
               <h3>Savings Trend</h3>
               <span className="badge">All Months</span>
             </div>
-            <div className="chart-container" style={{ height: '320px', position: 'relative' }}>
+            <div className="chart-container medium">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartTrends} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                   <defs>
@@ -1080,7 +606,7 @@ function Analytics() {
                     tickLine={false}
                     tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
                     tickMargin={10}
-                    tickFormatter={(val) => `₹${val >= 1000 || val <= -1000 ? (val / 1000) + 'k' : val}`}
+                    tickFormatter={formatAxisRupee}
                   />
                   <RechartsTooltip content={<CustomMonthlyTooltip />} cursor={{ stroke: '#C7C7CC', strokeWidth: 1, strokeDasharray: '4 4' }} />
                   <Area
@@ -1111,8 +637,8 @@ function Analytics() {
               </div>
             ) : (
               <div className="category-list">
-                {variableBreakdown.slice(0, 8).map((cat, idx) => (
-                  <div key={idx} className="category-item">
+                {variableBreakdown.slice(0, 8).map((cat) => (
+                  <div key={cat.category} className="category-item">
                     <div className="category-info">
                       <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
                       <div className="category-details">
@@ -1121,7 +647,7 @@ function Analytics() {
                       </div>
                     </div>
                     <div className="category-stats">
-                      <span className="category-amount">{formatCurrency(typeof cat.amount === 'string' ? parseFloat(cat.amount) : cat.amount)}</span>
+                      <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
                       <span className="category-percentage">{cat.percentage}%</span>
                     </div>
                     <div
@@ -1137,14 +663,14 @@ function Analytics() {
             )}
 
             {fixedBreakdown.length > 0 && (
-              <div className="fixed-expenses-section" style={{ marginTop: '32px', paddingTop: '24px', borderTop: '1px solid var(--border-color)' }}>
-                <div className="card-header" style={{ marginBottom: '16px', borderBottom: 'none', paddingBottom: '0' }}>
+              <div className="fixed-expenses-section">
+                <div className="card-header">
                   <h3>Fixed &amp; Essential</h3>
                   <span className="badge">Rent &amp; Food</span>
                 </div>
                 <div className="category-list">
-                  {fixedBreakdown.map((cat, idx) => (
-                    <div key={idx} className="category-item">
+                  {fixedBreakdown.map((cat) => (
+                    <div key={cat.category} className="category-item">
                       <div className="category-info">
                         <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
                         <div className="category-details">
@@ -1153,7 +679,7 @@ function Analytics() {
                         </div>
                       </div>
                       <div className="category-stats">
-                        <span className="category-amount">{formatCurrency(typeof cat.amount === 'string' ? parseFloat(cat.amount) : cat.amount)}</span>
+                        <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
                         <span className="category-percentage">Fixed</span>
                       </div>
                       <div
@@ -1190,7 +716,7 @@ function Analytics() {
                 </div>
               )}
 
-              {highlights.highestSpendMonth && (
+              {showComparativeHighlights && highlights.highestSpendMonth && (
                 <div className="insight-item">
                   <div className="insight-icon">📊</div>
                   <div className="insight-text">
@@ -1203,7 +729,7 @@ function Analytics() {
                 </div>
               )}
 
-              {highlights.worstSavingsMonth && (
+              {showWorstSavings && highlights.worstSavingsMonth && (
                 <div className="insight-item">
                   <div className="insight-icon">
                     {highlights.worstSavingsMonth.savings >= 0 ? '📌' : '⚠️'}
@@ -1243,16 +769,16 @@ function Analytics() {
           <div className="analytics-card chart-card pie-chart-card">
             <div className="card-header">
               <h3>Category Distribution</h3>
-              <span className="badge">All Time</span>
+              <span className="badge">All expenses</span>
             </div>
-            <div className="chart-container" style={{ height: '380px', position: 'relative' }}>
-              {variableBreakdown.length > 0 ? (
+            <div className="chart-container tall">
+              {pieBreakdown.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={variableBreakdown.map(c => ({
+                      data={pieBreakdown.map(c => ({
                         name: c.category,
-                        value: typeof c.amount === 'string' ? parseFloat(c.amount) : c.amount
+                        value: categoryAmount(c.amount)
                       }))}
                       cx="50%"
                       cy="50%"
@@ -1263,8 +789,8 @@ function Analytics() {
                       stroke="none"
                       cornerRadius={6}
                     >
-                      {variableBreakdown.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={getCategoryColor(entry.category)} style={{ outline: 'none' }} />
+                      {pieBreakdown.map((entry) => (
+                        <Cell key={entry.category} fill={getCategoryColor(entry.category)} style={{ outline: 'none' }} />
                       ))}
                     </Pie>
                     <RechartsTooltip content={<CustomPieTooltip />} cursor={{ fill: 'transparent' }} />
@@ -1298,7 +824,19 @@ function Analytics() {
                 </thead>
                 <tbody>
                   {[...monthlyTrends].reverse().map((m) => (
-                    <tr key={m.month} onClick={() => openMonthDetail(m.month)}>
+                    <tr
+                      key={m.month}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`View ${m.label} details`}
+                      onClick={() => openMonthDetail(m.month)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          openMonthDetail(m.month);
+                        }
+                      }}
+                    >
                       <td className="month-label">{m.label}</td>
                       <td className="num">{formatCurrency(m.income)}</td>
                       <td className="num">{formatCurrency(m.expenses)}</td>
@@ -1317,7 +855,6 @@ function Analytics() {
           </div>
         </div>
 
-        <style>{sharedStyles}</style>
       </div>
     );
   }
@@ -1332,29 +869,19 @@ function Analytics() {
             <p className="subtitle">Single-month spending insights</p>
           </div>
           <div className="header-controls">
-            <div className="view-toggle">
-              <button type="button" onClick={() => setViewMode('overview')}>Overview</button>
-              <button className="active" type="button">Month Detail</button>
-            </div>
-            <div className="month-selector">
-              <label htmlFor="month">Month:</label>
-              <input
-                type="month"
-                id="month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                max={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`}
-                className="month-input"
-              />
-            </div>
+            {viewToggle}
+            {monthPicker}
           </div>
         </div>
+        {errorBanner}
         <div className="empty-state">
           <div className="empty-icon">📊</div>
-          <h3>No analytics data for this month</h3>
-          <p>Sync your Gmail or pick another month</p>
+          <h3>{error ? 'Could not load this month' : 'No analytics data for this month'}</h3>
+          <p>{error ? 'Check your connection and try again' : 'Sync your Gmail or pick another month'}</p>
+          {error && (
+            <button type="button" className="retry-btn" onClick={retryLoad}>Retry</button>
+          )}
         </div>
-        <style>{sharedStyles}</style>
       </div>
     );
   }
@@ -1362,11 +889,11 @@ function Analytics() {
   const { summary, mostSpentCategory } = analytics;
 
   const fixedBreakdown = (analytics.categoryBreakdown || []).filter(
-    cat => cat.category === 'Rent' || cat.category === 'Food & Dining'
+    cat => FIXED_CATEGORIES.has(cat.category)
   );
 
   const variableBreakdown = (analytics.categoryBreakdown || []).filter(
-    cat => cat.category !== 'Rent' && cat.category !== 'Food & Dining'
+    cat => !FIXED_CATEGORIES.has(cat.category)
   );
 
   return (
@@ -1377,23 +904,11 @@ function Analytics() {
           <p className="subtitle">Single-month spending insights and trends</p>
         </div>
         <div className="header-controls">
-          <div className="view-toggle">
-            <button type="button" onClick={() => setViewMode('overview')}>Overview</button>
-            <button className="active" type="button">Month Detail</button>
-          </div>
-          <div className="month-selector">
-            <label htmlFor="month">Month:</label>
-            <input
-              type="month"
-              id="month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              max={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`}
-              className="month-input"
-            />
-          </div>
+          {viewToggle}
+          {monthPicker}
         </div>
       </div>
+      {errorBanner}
 
       <div className="summary-grid">
         <div className="summary-card savings">
@@ -1440,15 +955,16 @@ function Analytics() {
             <h3 className="summary-value">{summary.totalTransactions}</h3>
             <p className="summary-meta">
               {summary.expenseCount} expenses • {summary.incomeCount} income
+              {summary.investmentCount > 0 ? ` • ${summary.investmentCount} invested` : ''}
             </p>
           </div>
         </div>
 
-        <div className="summary-card" style={{ background: 'linear-gradient(135deg, #F0FFF4 0%, #DCFCE7 100%)', borderColor: '#86EFAC' }}>
+        <div className="summary-card invested">
           <div className="summary-icon">📈</div>
           <div className="summary-content">
             <p className="summary-label">Invested</p>
-            <h3 className="summary-value" style={{ color: '#15803D' }}>{formatCurrency(summary.totalInvested)}</h3>
+            <h3 className="summary-value">{formatCurrency(summary.totalInvested)}</h3>
             <p className="summary-meta">
               {summary.investmentCount > 0
                 ? `${summary.investmentCount} transaction${summary.investmentCount !== 1 ? 's' : ''} · not counted as expense`
@@ -1471,8 +987,8 @@ function Analytics() {
             </div>
           ) : (
             <div className="category-list">
-              {variableBreakdown.slice(0, 8).map((cat, idx) => (
-                <div key={idx} className="category-item">
+              {variableBreakdown.slice(0, 8).map((cat) => (
+                <div key={cat.category} className="category-item">
                   <div className="category-info">
                     <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
                     <div className="category-details">
@@ -1481,13 +997,13 @@ function Analytics() {
                     </div>
                   </div>
                   <div className="category-stats">
-                    <span className="category-amount">{formatCurrency(typeof cat.amount === 'string' ? parseFloat(cat.amount) : cat.amount)}</span>
+                    <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
                     <span className="category-percentage">{cat.percentage}%</span>
                   </div>
                   <div
                     className="category-bar"
                     style={{
-                      width: `${cat.percentage}%`,
+                      width: `${Math.min(Number(cat.percentage), 100)}%`,
                       backgroundColor: getCategoryColor(cat.category)
                     }}
                   />
@@ -1497,14 +1013,14 @@ function Analytics() {
           )}
 
           {fixedBreakdown.length > 0 && (
-            <div className="fixed-expenses-section" style={{ marginTop: '32px', paddingTop: '24px', borderTop: '1px solid var(--border-color)' }}>
-              <div className="card-header" style={{ marginBottom: '16px', borderBottom: 'none', paddingBottom: '0' }}>
+            <div className="fixed-expenses-section">
+              <div className="card-header">
                 <h3>Fixed &amp; Essential</h3>
                 <span className="badge">Rent &amp; Food</span>
               </div>
               <div className="category-list">
-                {fixedBreakdown.map((cat, idx) => (
-                  <div key={idx} className="category-item">
+                {fixedBreakdown.map((cat) => (
+                  <div key={cat.category} className="category-item">
                     <div className="category-info">
                       <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
                       <div className="category-details">
@@ -1513,7 +1029,7 @@ function Analytics() {
                       </div>
                     </div>
                     <div className="category-stats">
-                      <span className="category-amount">{formatCurrency(typeof cat.amount === 'string' ? parseFloat(cat.amount) : cat.amount)}</span>
+                      <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
                       <span className="category-percentage">Fixed</span>
                     </div>
                     <div
@@ -1581,7 +1097,8 @@ function Analytics() {
                 <h4>Transaction Volume</h4>
                 <p>
                   You made {summary.totalTransactions} transactions this month
-                  ({summary.expenseCount} expenses, {summary.incomeCount} income).
+                  ({summary.expenseCount} expenses, {summary.incomeCount} income
+                  {summary.investmentCount > 0 ? `, ${summary.investmentCount} investments` : ''}).
                 </p>
               </div>
             </div>
@@ -1593,14 +1110,14 @@ function Analytics() {
         <div className="analytics-card chart-card pie-chart-card">
           <div className="card-header">
             <h3>Category Distribution</h3>
-            <span className="badge">Excl. Investment</span>
+            <span className="badge">All expenses</span>
           </div>
-          <div className="chart-container" style={{ height: '380px', position: 'relative' }}>
-            {variableBreakdown && variableBreakdown.length > 0 ? (
+          <div className="chart-container tall">
+            {analytics.categoryBreakdown && analytics.categoryBreakdown.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
-                    data={variableBreakdown.map(c => ({ name: c.category, value: typeof c.amount === 'string' ? parseFloat(c.amount) : c.amount }))}
+                    data={analytics.categoryBreakdown.map(c => ({ name: c.category, value: categoryAmount(c.amount) }))}
                     cx="50%"
                     cy="50%"
                     innerRadius={85}
@@ -1613,8 +1130,8 @@ function Analytics() {
                     animationDuration={800}
                     animationEasing="ease-out"
                   >
-                    {variableBreakdown.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={getCategoryColor(entry.category)} style={{ outline: 'none' }} />
+                    {analytics.categoryBreakdown.map((entry) => (
+                      <Cell key={entry.category} fill={getCategoryColor(entry.category)} style={{ outline: 'none' }} />
                     ))}
                   </Pie>
                   <RechartsTooltip content={<CustomPieTooltip />} cursor={{ fill: 'transparent' }} />
@@ -1634,7 +1151,7 @@ function Analytics() {
             <h3>Daily Spending Pattern</h3>
             <span className="badge">Day-by-Day</span>
           </div>
-          <div className="chart-container" style={{ height: '380px', position: 'relative' }}>
+          <div className="chart-container tall">
             {analytics.dailySpending && analytics.dailySpending.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
@@ -1664,7 +1181,7 @@ function Analytics() {
                     tickLine={false}
                     tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
                     tickMargin={10}
-                    tickFormatter={(val) => `₹${val >= 1000 ? (val / 1000) + 'k' : val}`}
+                    tickFormatter={formatAxisRupee}
                   />
                   <RechartsTooltip content={<CustomAreaTooltip />} cursor={{ stroke: '#C7C7CC', strokeWidth: 1, strokeDasharray: '4 4' }} />
                   <Area
@@ -1699,7 +1216,7 @@ function Analytics() {
         </div>
       </div>
 
-      <style>{sharedStyles}</style>
+
     </div>
   );
 }
