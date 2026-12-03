@@ -78,7 +78,7 @@ class SyncService {
 
             // Fetch emails from the determined date
             const emails = await gmailService.fetchEmailsSince(userId, searchAfterDate);
-            console.log(`📧 Found ${emails.length} new HDFC emails`);
+            console.log(`📧 Found ${emails.length} new bank emails`);
 
             // Parse and store transactions
             const results = await this.processEmails(emails, userId);
@@ -108,29 +108,37 @@ class SyncService {
     }
 
     /**
-     * Backfill older emails from a given date.
-     * - mode 'salary': only deposit/NEFT/TATA style credit alerts (best for missing salary)
-     * - mode 'all': all HDFC alert emails since that date
+     * Backfill older emails from a given date (optional until date for a single month).
+     * - mode 'salary': deposit/NEFT/TATA/credit style alerts (HDFC)
+     * - mode 'all': every configured bank sender (HDFC + AU)
      *
      * Does not wipe existing transactions. Skips emails already stored by email_id.
      */
     async backfillFromDate(
         userId: number,
         sinceDate: Date,
-        options: { mode?: 'salary' | 'all'; maxResults?: number } = {}
+        options: {
+            mode?: 'salary' | 'all';
+            maxResults?: number;
+            untilDate?: Date | null;
+        } = {}
     ) {
         const mode = options.mode || 'salary';
-        const maxResults = options.maxResults || (mode === 'salary' ? 200 : 500);
+        const maxResults = options.maxResults || (mode === 'salary' ? 300 : 500);
+        const untilDate = options.untilDate || null;
 
         try {
             await this.getRefreshToken(userId);
 
-            console.log(`🔁 Backfill (${mode}) since ${sinceDate.toISOString()}`);
+            console.log(
+                `🔁 Backfill (${mode}) since ${sinceDate.toISOString()}` +
+                (untilDate ? ` until ${untilDate.toISOString()}` : '')
+            );
 
             const emails =
                 mode === 'salary'
-                    ? await gmailService.fetchSalaryDepositEmails(sinceDate, maxResults)
-                    : await gmailService.fetchEmailsSince(userId, sinceDate, maxResults);
+                    ? await gmailService.fetchSalaryDepositEmails(sinceDate, maxResults, untilDate)
+                    : await gmailService.fetchEmailsSince(userId, sinceDate, maxResults, untilDate, 'configured');
 
             console.log(`📧 Backfill found ${emails.length} emails`);
 
@@ -144,6 +152,7 @@ class SyncService {
                 success: true,
                 mode,
                 since: sinceDate.toISOString(),
+                until: untilDate ? untilDate.toISOString() : null,
                 emailsFound: emails.length,
                 emailsProcessed: emails.length,
                 transactionsAdded: results.transactionsAdded,

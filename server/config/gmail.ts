@@ -36,6 +36,10 @@ export const gmailConfig: GmailConfig = {
         'HDFC Bank': {
             from: ['alerts@hdfcbank.net', 'alerts@hdfcbank.bank.in'],
             subject: [] // Match all subjects from this sender
+        },
+        'AU Bank': {
+            from: ['aucreditcard.alerts@aubank.in'],
+            subject: [] // Match all subjects from this sender
         }
     },
 

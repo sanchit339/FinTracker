@@ -278,8 +278,9 @@ router.post('/sync-all', authenticateToken, async (req: Request, res: Response) 
     }
 });
 
-// Backfill older emails (salary deposit alerts and/or all HDFC alerts from a date)
-// Body: { since?: 'YYYY-MM-DD', mode?: 'salary' | 'all' }
+// Backfill older emails.
+// mode 'salary': HDFC salary/deposit alerts. mode 'all': every configured bank (HDFC + AU).
+// Body: { since?: 'YYYY-MM-DD', until?: 'YYYY-MM-DD', mode?: 'salary' | 'all' }
 router.post('/sync-backfill', authenticateToken, async (req: Request, res: Response) => {
     try {
         const userId = req.user?.userId;
@@ -287,20 +288,31 @@ router.post('/sync-backfill', authenticateToken, async (req: Request, res: Respo
             return res.status(401).json({ error: 'Unauthorized' });
         }
 
-        const { since, mode } = req.body || {};
+        const { since, until, mode } = req.body || {};
         const syncMode = mode === 'all' ? 'all' : 'salary';
 
-        // Default: April 1 of current year (covers late-April salary onwards for this issue)
-        const now = new Date();
-        let sinceDate = new Date(now.getFullYear(), 3, 1); // month index 3 = April
-        if (typeof since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(since)) {
-            const parsed = new Date(`${since}T00:00:00+05:30`);
-            if (!Number.isNaN(parsed.getTime())) {
-                sinceDate = parsed;
+        const parseDay = (value: unknown): Date | null => {
+            if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                return null;
             }
+            const parsed = new Date(`${value}T00:00:00+05:30`);
+            return Number.isNaN(parsed.getTime()) ? null : parsed;
+        };
+
+        // Default: 15 Aug of the current year (AU import window)
+        const now = new Date();
+        let sinceDate = new Date(now.getFullYear(), 7, 15);
+        const parsedSince = parseDay(since);
+        if (parsedSince) {
+            sinceDate = parsedSince;
         }
 
-        const results = await syncService.backfillFromDate(userId, sinceDate, { mode: syncMode });
+        const untilDate = parseDay(until);
+
+        const results = await syncService.backfillFromDate(userId, sinceDate, {
+            mode: syncMode,
+            untilDate
+        });
         res.json(results);
     } catch (error: any) {
         console.error('Sync-backfill endpoint error:', error);

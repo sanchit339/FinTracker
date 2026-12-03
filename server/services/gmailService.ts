@@ -120,11 +120,40 @@ class GmailService {
         return `(${[...new Set(senderClauses)].join(' OR ')})`;
     }
 
+    // Every configured bank sender, plus the broad HDFC fallback.
+    private buildTransactionFromQuery(): string {
+        const senderClauses: string[] = ['from:hdfc'];
+        for (const filters of Object.values(gmailConfig.bankEmailFilters || {})) {
+            const fromList = Array.isArray(filters?.from) ? filters.from.filter(Boolean) : [];
+            for (const sender of fromList) {
+                senderClauses.push(`from:${sender}`);
+            }
+        }
+        return `(${[...new Set(senderClauses)].join(' OR ')})`;
+    }
+
     private toGmailAfterDate(sinceDate: Date | string): string {
         // Gmail 'after:' excludes the specified date, so subtract 1 day to include target date.
         const adjustedDate = new Date(sinceDate);
         adjustedDate.setDate(adjustedDate.getDate() - 1);
         return adjustedDate.toISOString().split('T')[0].replace(/-/g, '/');
+    }
+
+    private toGmailBeforeDate(untilDate: Date | string): string {
+        // Gmail 'before:' is exclusive of that calendar day in practice for YYYY/MM/DD.
+        // Use day after untilDate so the full until day is included.
+        const d = new Date(untilDate);
+        d.setDate(d.getDate() + 1);
+        return d.toISOString().split('T')[0].replace(/-/g, '/');
+    }
+
+    private buildDateRangeQuery(sinceDate: Date | string, untilDate?: Date | string | null): string {
+        const after = this.toGmailAfterDate(sinceDate);
+        if (!untilDate) {
+            return `after:${after}`;
+        }
+        const before = this.toGmailBeforeDate(untilDate);
+        return `after:${after} before:${before}`;
     }
 
     /**
@@ -212,32 +241,50 @@ class GmailService {
         }
     }
 
-    // Fetch emails since a specific date
-    async fetchEmailsSince(userId: number, sinceDate: Date | string, maxResults: number = 500): Promise<any[]> {
-        const dateStr = this.toGmailAfterDate(sinceDate);
-        const fromQuery = this.buildHdfcFromQuery();
-        // Keep subject open because HDFC templates/subjects vary.
-        const query = `${fromQuery} after:${dateStr}`;
+    // Fetch emails since a specific date (optional until date for month windows).
+    // scope 'configured' is every bank in gmailConfig. scope 'hdfc' is HDFC senders only.
+    async fetchEmailsSince(
+        userId: number,
+        sinceDate: Date | string,
+        maxResults: number = 500,
+        untilDate?: Date | string | null,
+        scope: 'configured' | 'hdfc' = 'configured'
+    ): Promise<any[]> {
+        const fromQuery = scope === 'hdfc'
+            ? this.buildHdfcFromQuery()
+            : this.buildTransactionFromQuery();
+        // Keep subject open because bank templates/subjects vary.
+        const query = `${fromQuery} ${this.buildDateRangeQuery(sinceDate, untilDate)}`;
         return this.fetchEmailsByQuery(query, maxResults);
     }
 
     /**
-     * Fetch salary / deposit-credit style HDFC emails since a date.
-     * Targets NEFT salary deposit alerts that normal UPI-heavy sync may miss.
+     * Fetch salary / deposit-credit style HDFC emails in a date window.
+     * Broader than before so months with slightly different templates (e.g. May) are not missed.
      */
-    async fetchSalaryDepositEmails(sinceDate: Date | string, maxResults: number = 200): Promise<any[]> {
-        const dateStr = this.toGmailAfterDate(sinceDate);
+    async fetchSalaryDepositEmails(
+        sinceDate: Date | string,
+        maxResults: number = 300,
+        untilDate?: Date | string | null
+    ): Promise<any[]> {
         const fromQuery = this.buildHdfcFromQuery();
-        // Body/subject tokens from HDFC "New Deposit Alert" salary mails
-        // Keep operators simple — Gmail can reject overly complex/invalid queries.
+        // Multiple templates HDFC has used for salary/credits over time
         const contentQuery = [
             '"TATA CONSULTANCY SERVICES LIMITED"',
+            '"TATA CONSULTANCY"',
+            'TATA',
             '"NEFT Cr"',
+            'NEFT',
+            '"IMPS Cr"',
+            '"RTGS Cr"',
             '"Amount received"',
-            'subject:("Deposit Alert" OR Deposit)'
+            '"received a credit"',
+            'subject:Deposit',
+            'subject:credit',
+            'subject:Credited'
         ].join(' OR ');
 
-        const query = `${fromQuery} after:${dateStr} (${contentQuery})`;
+        const query = `${fromQuery} ${this.buildDateRangeQuery(sinceDate, untilDate)} (${contentQuery})`;
         return this.fetchEmailsByQuery(query, maxResults);
     }
 
@@ -261,7 +308,11 @@ class GmailService {
             for (const [_, filters] of Object.entries(gmailConfig.bankEmailFilters)) {
                 const fromQuery = filters.from.map(f => `from:${f}`).join(' OR ');
                 const subjectQuery = filters.subject.map(s => `subject:${s}`).join(' OR ');
-                bankQueries.push(`(${fromQuery}) AND (${subjectQuery})`);
+                if (subjectQuery) {
+                    bankQueries.push(`(${fromQuery}) AND (${subjectQuery})`);
+                } else {
+                    bankQueries.push(`(${fromQuery})`);
+                }
             }
 
             const query = bankQueries.join(' OR ');

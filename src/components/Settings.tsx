@@ -1,518 +1,572 @@
 import { useState, useEffect } from 'react';
+import {
+  AlertTriangle,
+  CalendarRange,
+  CheckCircle2,
+  Loader2,
+  Mail,
+  RefreshCw,
+  Trash2,
+  Unplug,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Skeleton } from '@/components/ui/skeleton';
 
 interface GmailStatus {
-    connected: boolean;
-    email: string | null;
-    loading: boolean;
+  connected: boolean;
+  email: string | null;
+  loading: boolean;
+}
+
+function toISODate(d: Date): string {
+  return d.toISOString().split('T')[0];
 }
 
 function Settings() {
-    const [gmailStatus, setGmailStatus] = useState<GmailStatus>({ connected: false, email: null, loading: true });
-    const [loading, setLoading] = useState<boolean>(false);
-    const [message, setMessage] = useState<string>('');
-    const [showSetupGuide, setShowSetupGuide] = useState<boolean>(false);
+  const [gmailStatus, setGmailStatus] = useState<GmailStatus>({
+    connected: false,
+    email: null,
+    loading: true,
+  });
+  const [activeAction, setActiveAction] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
-    useEffect(() => {
-        checkGmailStatus();
-    }, []);
+  // Backfill form state (replaces hardcoded May buttons)
+  const [backfillMode, setBackfillMode] = useState<'all' | 'salary'>('all');
+  const [sinceDate, setSinceDate] = useState<string>(() => {
+    const year = new Date().getFullYear();
+    return `${year}-08-15`;
+  });
+  const [untilDate, setUntilDate] = useState<string>(() => toISODate(new Date()));
 
-    const checkGmailStatus = async () => {
-        try {
-            const token = localStorage.getItem('token');
-            if (!token) {
-                setGmailStatus({ connected: false, email: null, loading: false });
-                return;
-            }
+  useEffect(() => {
+    checkGmailStatus();
+  }, []);
 
-            const response = await fetch('/api/gmail/status', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+  const checkGmailStatus = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        setGmailStatus({ connected: false, email: null, loading: false });
+        return;
+      }
+      const response = await fetch('/api/gmail/status', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error('Failed to check status');
+      const data = await response.json();
+      setGmailStatus({ ...data, loading: false });
+    } catch {
+      setGmailStatus({ connected: false, email: null, loading: false });
+    }
+  };
 
-            if (!response.ok) {
-                throw new Error('Failed to check status');
-            }
+  const connectGmail = async () => {
+    try {
+      setActiveAction('connect');
+      setStatusMessage(null);
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/gmail/auth/url', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.error || 'Failed to start authorization');
+      }
+      const data = await response.json();
+      const width = 600;
+      const height = 700;
+      const left = window.screen.width / 2 - width / 2;
+      const top = window.screen.height / 2 - height / 2;
+      const popup = window.open(
+        data.authUrl,
+        'Gmail Authorization',
+        `width=${width},height=${height},left=${left},top=${top}`
+      );
+      if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+        throw new Error('Popup was blocked. Please allow popups for this site.');
+      }
 
-            const data = await response.json();
-            console.log('Gmail status:', data);
-            setGmailStatus({ ...data, loading: false });
-        } catch (error) {
-            console.error('Error checking Gmail status:', error);
-            setGmailStatus({ connected: false, email: null, loading: false });
+      const timer = setInterval(() => {
+        if (popup.closed) {
+          clearInterval(timer);
+          setActiveAction(null);
+          toast.info('Checking Gmail connection...');
+          setTimeout(checkGmailStatus, 1500);
         }
-    };
+      }, 500);
+    } catch (error: any) {
+      toast.error(error.message);
+      setActiveAction(null);
+    }
+  };
 
-    const connectGmail = async () => {
-        try {
-            setLoading(true);
-            setMessage('');
-            const token = localStorage.getItem('token');
-            const response = await fetch('/api/gmail/auth/url', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+  const disconnectGmail = async () => {
+    try {
+      setActiveAction('disconnect');
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/gmail/disconnect', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error('Failed to disconnect');
+      setGmailStatus({ connected: false, email: null, loading: false });
+      toast.success('Gmail disconnected');
+    } catch {
+      toast.error('Failed to disconnect Gmail');
+    } finally {
+      setActiveAction(null);
+    }
+  };
 
-            if (!response.ok) {
-                const error = await response.json();
-                throw new Error(error.error || 'Failed to start authorization');
-            }
+  const syncGmail = async () => {
+    try {
+      setActiveAction('sync-new');
+      setStatusMessage(null);
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/gmail/sync', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.details || result.error || 'Failed to sync');
+      const text =
+        result.emailsFound > 0
+          ? `Found ${result.emailsFound} emails, added ${result.transactionsAdded} new transactions.`
+          : 'Already up to date — no new emails found.';
+      setStatusMessage({ type: 'success', text });
+      toast.success(text);
+    } catch (error: any) {
+      setStatusMessage({ type: 'error', text: error.message });
+      toast.error(error.message);
+    } finally {
+      setActiveAction(null);
+    }
+  };
 
-            const data = await response.json();
+  const syncAllMonth = async () => {
+    try {
+      setActiveAction('sync-month');
+      setStatusMessage(null);
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/gmail/sync-all', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.details || result.error || 'Failed to sync month');
+      const text =
+        result.emailsFound > 0
+          ? `Found ${result.emailsFound} emails this month, added ${result.transactionsAdded} new transactions.`
+          : 'No emails found for the current month.';
+      setStatusMessage({ type: 'success', text });
+      toast.success(text);
+    } catch (error: any) {
+      setStatusMessage({ type: 'error', text: error.message });
+      toast.error(error.message);
+    } finally {
+      setActiveAction(null);
+    }
+  };
 
-            // Open OAuth URL in popup
-            const width = 600;
-            const height = 700;
-            const left = window.screen.width / 2 - width / 2;
-            const top = window.screen.height / 2 - height / 2;
+  const applyPreset = (days: number | 'month') => {
+    const end = new Date();
+    const start = new Date();
+    if (days === 'month') {
+      start.setDate(1);
+    } else {
+      start.setDate(end.getDate() - days);
+    }
+    setSinceDate(toISODate(start));
+    setUntilDate(toISODate(end));
+  };
 
-            const popup = window.open(
-                data.authUrl,
-                'Gmail Authorization',
-                `width=${width},height=${height},left=${left},top=${top}`
-            );
-
-            // Check if popup was blocked
-            if (!popup || popup.closed || typeof popup.closed === 'undefined') {
-                throw new Error('Popup was blocked. Please allow popups for this site.');
-            }
-
-            // Poll for popup closure and check status
-            const checkInterval = setInterval(() => {
-                if (popup.closed) {
-                    clearInterval(checkInterval);
-                    setLoading(false);
-                    setMessage('⏳ Checking connection status...');
-                    // Wait a bit then check status
-                    setTimeout(() => {
-                        checkGmailStatus();
-                    }, 2000);
-                }
-            }, 500);
-
-        } catch (error: any) {
-            console.error('Error connecting Gmail:', error);
-            setMessage(`❌ ${error.message}`);
-            if (error.message.includes('Enable it')) {
-                setShowSetupGuide(true);
-            }
-            setLoading(false);
-        }
-    };
-
-    const disconnectGmail = async () => {
-        if (!confirm('Are you sure you want to disconnect Gmail? Your synced transactions will remain.')) return;
-
-        try {
-            setMessage('');
-            const token = localStorage.getItem('token');
-            const response = await fetch('/api/gmail/disconnect', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (response.ok) {
-                setMessage('✅ Gmail disconnected successfully');
-                setGmailStatus({ connected: false, email: null, loading: false });
-            } else {
-                throw new Error('Failed to disconnect');
-            }
-        } catch (error) {
-            console.error('Error disconnecting:', error);
-            setMessage('❌ Failed to disconnect Gmail');
-        }
-    };
-
-    const syncGmail = async () => {
-        try {
-            setLoading(true);
-            setMessage('🔄 Syncing new Gmail transactions...');
-            const token = localStorage.getItem('token');
-            const response = await fetch('/api/gmail/sync', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (response.ok) {
-                const result = await response.json();
-                const msg = result.emailsFound > 0
-                    ? `✅ Found ${result.emailsFound} emails, added ${result.transactionsAdded} new transactions!`
-                    : '✅ No new emails found';
-                setMessage(msg);
-            } else {
-                const error = await response.json();
-                throw new Error(error.details || error.error || 'Failed to sync');
-            }
-        } catch (error: any) {
-            console.error('Error syncing:', error);
-            setMessage(`❌ ${error.message}`);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const syncAll = async () => {
-        if (!confirm('This will re-sync all emails from the start of this month. Continue?')) return;
-
-        try {
-            setLoading(true);
-            setMessage('🔄 Syncing ALL transactions from this month...');
-            const token = localStorage.getItem('token');
-            const response = await fetch('/api/gmail/sync-all', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (response.ok) {
-                const result = await response.json();
-                const msg = result.emailsFound > 0
-                    ? `✅ Found ${result.emailsFound} emails this month, added ${result.transactionsAdded} new transactions!`
-                    : '✅ No emails found this month';
-                setMessage(msg);
-            } else {
-                const error = await response.json();
-                throw new Error(error.details || 'Failed to sync all');
-            }
-        } catch (error: any) {
-            console.error('Error syncing all:', error);
-            setMessage(`❌ ${error.message}`);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    // Pull older salary / NEFT deposit alerts (e.g. TATA credits) that normal sync missed
-    const syncSalaryBackfill = async () => {
-        const defaultSince = `${new Date().getFullYear()}-04-01`;
-        if (!confirm(
-            `This will search Gmail for HDFC salary/deposit emails (TATA / NEFT Cr / Deposit Alert) since ${defaultSince} and add any missing transactions.\n\nExisting transactions are not deleted. Continue?`
-        )) return;
-
-        try {
-            setLoading(true);
-            setMessage('🔄 Backfilling salary / deposit emails from Gmail...');
-            const token = localStorage.getItem('token');
-            const response = await fetch('/api/gmail/sync-backfill', {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    since: defaultSince,
-                    mode: 'salary'
-                })
-            });
-
-            if (response.ok) {
-                const result = await response.json();
-                const msg = result.emailsFound > 0
-                    ? `✅ Salary backfill: found ${result.emailsFound} emails, added ${result.transactionsAdded} new transaction${result.transactionsAdded !== 1 ? 's' : ''}!`
-                    : '✅ Salary backfill: no matching deposit emails found';
-                setMessage(msg);
-            } else {
-                const error = await response.json();
-                throw new Error(error.details || error.error || 'Failed to backfill salary emails');
-            }
-        } catch (error: any) {
-            console.error('Error backfilling salary emails:', error);
-            setMessage(`❌ ${error.message}`);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const resetSync = async () => {
-        if (!confirm('⚠️ This will DELETE all synced transactions! Are you sure?')) return;
-
-        try {
-            setLoading(true);
-            setMessage('🗑️ Resetting...');
-            const token = localStorage.getItem('token');
-            const response = await fetch('/api/gmail/reset', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (response.ok) {
-                const result = await response.json();
-                setMessage(`✅ ${result.message}`);
-            } else {
-                const error = await response.json();
-                throw new Error(error.error || 'Failed to reset');
-            }
-        } catch (error: any) {
-            console.error('Error resetting:', error);
-            setMessage(`❌ ${error.message}`);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    if (gmailStatus.loading) {
-        return (
-            <div className="dashboard-page">
-                <div className="page-header">
-                    <h1>Settings</h1>
-                </div>
-                <div className="page-loading">
-                    <div className="spinner"></div>
-                    <p className="text-muted mt-2">Loading...</p>
-                </div>
-            </div>
-        );
+  const runBackfill = async () => {
+    if (untilDate && sinceDate > untilDate) {
+      toast.error('"From" date must be before or equal to "To" date');
+      return;
     }
 
+    try {
+      setActiveAction('backfill');
+      setStatusMessage(null);
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/gmail/sync-backfill', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          since: sinceDate,
+          until: untilDate || undefined,
+          mode: backfillMode,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.details || result.error || 'Backfill failed');
+
+      const text =
+        result.emailsFound > 0
+          ? `Backfill scanned ${result.emailsFound} emails and added ${result.transactionsAdded} new transaction${result.transactionsAdded === 1 ? '' : 's'}.`
+          : 'No matching emails found in Gmail for that date range.';
+      setStatusMessage({ type: 'success', text });
+      toast.success(text);
+    } catch (error: any) {
+      setStatusMessage({ type: 'error', text: error.message });
+      toast.error(error.message);
+    } finally {
+      setActiveAction(null);
+    }
+  };
+
+  const resetSync = async () => {
+    try {
+      setActiveAction('reset');
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/gmail/reset', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to reset');
+      toast.success(result.message);
+      setStatusMessage({ type: 'success', text: result.message });
+    } catch (error: any) {
+      toast.error(error.message);
+    } finally {
+      setActiveAction(null);
+    }
+  };
+
+  if (gmailStatus.loading) {
     return (
-        <div className="dashboard-page">
-            <div className="page-header">
-                <div className="header-content">
-                    <h1>Settings</h1>
-                    <p className="subtitle">Manage your account and preferences</p>
-                </div>
-            </div>
-
-            {message && (
-                <div className={`alert ${message.includes('✅') || message.includes('⏳') ? 'alert-success' : 'alert-error'}`}>
-                    {message}
-                </div>
-            )}
-
-            {showSetupGuide && (
-                <div className="setup-guide card mb-3">
-                    <div className="setup-guide-header">
-                        <h3>⚙️ Gmail API Not Enabled</h3>
-                        <button className="btn btn-sm btn-ghost" onClick={() => setShowSetupGuide(false)}>✕</button>
-                    </div>
-                    <div className="setup-steps">
-                        <p className="text-secondary mb-2"><strong>Gmail API must be enabled in Google Cloud Console:</strong></p>
-                        <ol>
-                            <li>Go to <a href="https://console.cloud.google.com" target="_blank" rel="noopener noreferrer">Google Cloud Console</a></li>
-                            <li>Select your project (FinTrack)</li>
-                            <li>Go to <strong>APIs & Services → Library</strong></li>
-                            <li>Search for "Gmail API" and click <strong>Enable</strong></li>
-                            <li>Wait 30 seconds, then try connecting again</li>
-                        </ol>
-                        <p className="text-sm text-muted mt-2">
-                            📖 Full guide: <code>docs/GMAIL_SETUP.md</code>
-                        </p>
-                    </div>
-                </div>
-            )}
-
-            <div className="card">
-                <div className="section-header">
-                    <h3>Gmail Integration</h3>
-                    {gmailStatus.connected && (
-                        <span className="badge badge-success">✓ Connected</span>
-                    )}
-                </div>
-
-                {gmailStatus.connected ? (
-                    <div>
-                        <div className="gmail-connected-info">
-                            <div className="gmail-icon">✅</div>
-                            <div>
-                                <p className="text-lg mb-1">
-                                    <strong>{gmailStatus.email}</strong>
-                                </p>
-                                <p className="text-sm text-muted mb-2">
-                                    📧 Syncing from <code>alerts@hdfcbank.net</code>
-                                </p>
-                                <p className="text-xs text-muted">
-                                    All transaction emails from this sender are automatically tracked
-                                </p>
-                            </div>
-                        </div>
-                        <div className="button-group mt-3" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-                            <button className="btn btn-primary" onClick={syncGmail} disabled={loading}>
-                                {loading ? 'Syncing...' : '🔄 Sync New'}
-                            </button>
-                            <button className="btn btn-primary" onClick={syncAll} disabled={loading} style={{ backgroundColor: '#10B981' }}>
-                                {loading ? 'Syncing...' : '📅 Sync All Month'}
-                            </button>
-                            <button
-                                className="btn btn-primary"
-                                onClick={syncSalaryBackfill}
-                                disabled={loading}
-                                style={{ backgroundColor: '#2563EB' }}
-                                title="Fetch older TATA / NEFT deposit salary emails from Gmail"
-                            >
-                                {loading ? 'Syncing...' : '💰 Sync Missing Salary'}
-                            </button>
-                            <button className="btn btn-secondary" onClick={disconnectGmail}>
-                                Disconnect Gmail
-                            </button>
-                            <button
-                                className="btn btn-ghost text-danger"
-                                onClick={resetSync}
-                                disabled={loading}
-                                style={{ color: '#EF4444' }}
-                            >
-                                🗑️ Reset Data (Dev Only)
-                            </button>
-                        </div>
-                        <p className="text-xs text-muted mt-2">
-                            Use <strong>Sync Missing Salary</strong> if TATA / NEFT deposit alerts from earlier months never appeared as income.
-                        </p>
-                    </div>
-                ) : (
-                    <div className="empty-state">
-                        <div className="empty-icon">📧</div>
-                        <h4>Connect Gmail</h4>
-                        <p className="text-secondary mb-3">
-                            Automatically sync HDFC Bank transaction emails to track your spending
-                        </p>
-                        <button
-                            className="btn btn-primary"
-                            onClick={connectGmail}
-                            disabled={loading}
-                        >
-                            {loading ? (
-                                <div className="btn-loading">
-                                    <div className="spinner-sm"></div>
-                                    <span>Connecting...</span>
-                                </div>
-                            ) : 'Connect Gmail Account'}
-                        </button>
-                        <button
-                            className="btn btn-ghost btn-sm mt-2"
-                            onClick={() => setShowSetupGuide(true)}
-                        >
-                            Having trouble? View setup guide
-                        </button>
-                        <p className="text-xs text-muted mt-3">
-                            🔒 We only access <code>alerts@hdfcbank.net</code> emails
-                        </p>
-                    </div>
-                )}
-            </div>
-
-            <div className="card mt-3">
-                <div className="section-header">
-                    <h3>Account Settings</h3>
-                </div>
-                <p className="text-secondary">More settings coming soon...</p>
-            </div>
-
-            <style>{`
-                .dashboard-page {
-                    padding: var(--spacing-xl);
-                    max-width: 1200px;
-                    margin: 0 auto;
-                }
-
-                .page-header {
-                    margin-bottom: var(--spacing-xl);
-                }
-
-                .header-content h1 {
-                    font-size: 2rem;
-                    font-weight: 700;
-                    color: var(--text-primary);
-                    margin: 0 0 0.25rem 0;
-                }
-
-                .subtitle {
-                    color: var(--text-secondary);
-                    font-size: var(--font-size-md);
-                    margin: 0;
-                }
-
-                .alert {
-                    padding: var(--spacing-md);
-                    border-radius: var(--radius-md);
-                    margin-bottom: var(--spacing-lg);
-                    font-size: var(--font-size-sm);
-                    font-weight: 500;
-                }
-                .alert-success {
-                    background-color: #DCFCE7;
-                    color: #166534;
-                    border: 1px solid #BBF7D0;
-                }
-                .alert-error {
-                    background-color: #FEE2E2;
-                    color: #991B1B;
-                    border: 1px solid #FECACA;
-                }
-                .setup-guide {
-                    background-color: #FEF3C7;
-                    border: 1px solid #FCD34D;
-                }
-                .setup-guide-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    margin-bottom: var(--spacing-md);
-                }
-                .setup-guide-header h3 {
-                    margin: 0;
-                    color: #78350F;
-                }
-                .setup-steps {
-                    color: #78350F;
-                }
-                .setup-steps ol {
-                    margin: var(--spacing-md) 0;
-                    padding-left: var(--spacing-xl);
-                }
-                .setup-steps li {
-                    margin: var(--spacing-sm) 0;
-                }
-                .setup-steps code, .setup-steps a {
-                    color: #78350F;
-                }
-                .setup-steps a {
-                    text-decoration: underline;
-                }
-                .page-loading {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: center;
-                    min-height: 400px;
-                }
-                .gmail-connected-info {
-                    display: flex;
-                    gap: var(--spacing-md);
-                    align-items: flex-start;
-                    padding: var(--spacing-md);
-                    background: #F0FDF4;
-                    border-radius: var(--radius-md);
-                    border: 1px solid #BBF7D0;
-                }
-                .gmail-icon {
-                    font-size: 2rem;
-                }
-                .btn-loading {
-                    display: flex;
-                    align-items: center;
-                    gap: 0.5rem;
-                }
-                .spinner-sm {
-                    width: 16px;
-                    height: 16px;
-                    border: 2px solid rgba(255,255,255,0.3);
-                    border-top-color: white;
-                    border-radius: 50%;
-                    animation: spin 0.6s linear infinite;
-                }
-                @keyframes spin {
-                    to { transform: rotate(360deg); }
-                }
-                @media (max-width: 768px) {
-                    .dashboard-page {
-                        padding: var(--spacing-md);
-                    }
-                    .button-group {
-                        flex-direction: column;
-                        align-items: stretch;
-                    }
-                    .button-group .btn {
-                        width: 100%;
-                    }
-                }
-            `}</style>
-        </div>
+      <div className="space-y-6">
+        <Skeleton className="h-8 w-40" />
+        <Card>
+          <CardContent className="p-6 space-y-4">
+            <Skeleton className="h-6 w-48" />
+            <Skeleton className="h-20 w-full" />
+          </CardContent>
+        </Card>
+      </div>
     );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
+        <p className="text-sm text-muted-foreground">
+          Manage your Gmail integration, historical backfill, and workspace data
+        </p>
+      </div>
+
+      {statusMessage && (
+        <Alert variant={statusMessage.type === 'success' ? 'success' : 'destructive'}>
+          <AlertDescription>{statusMessage.text}</AlertDescription>
+        </Alert>
+      )}
+
+      <Tabs defaultValue="gmail" className="space-y-4">
+        <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
+          <TabsTrigger value="gmail">Gmail</TabsTrigger>
+          <TabsTrigger value="backfill">Sync &amp; Backfill</TabsTrigger>
+          <TabsTrigger value="danger">Danger Zone</TabsTrigger>
+        </TabsList>
+
+        {/* Tab 1: Gmail Integration */}
+        <TabsContent value="gmail" className="space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="text-base">Gmail Connection</CardTitle>
+                <CardDescription>
+                  Read-only access to bank transaction alert senders
+                </CardDescription>
+              </div>
+              <Badge variant={gmailStatus.connected ? 'success' : 'secondary'}>
+                {gmailStatus.connected ? 'Connected' : 'Not Connected'}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              {gmailStatus.connected ? (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-7/25 text-brand dark:text-brand-6">
+                        <CheckCircle2 className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-sm">{gmailStatus.email}</div>
+                        <div className="mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+                          <span>HDFC Bank</span>
+                          <span>·</span>
+                          <span>AU Bank Credit Cards</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button variant="outline" size="sm" disabled={activeAction !== null}>
+                          <Unplug className="h-4 w-4" />
+                          Disconnect
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Disconnect Gmail?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            Your already synced transactions will remain in your ledger, but
+                            automatic email syncing will stop until you reconnect.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Cancel</AlertDialogCancel>
+                          <AlertDialogAction onClick={disconnectGmail}>
+                            Disconnect
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-xl border border-dashed p-6 text-center space-y-3">
+                  <Mail className="h-8 w-8 mx-auto text-muted-foreground" />
+                  <div>
+                    <div className="font-semibold text-sm">Connect your Gmail account</div>
+                    <p className="mt-1 text-xs text-muted-foreground max-w-md mx-auto">
+                      Automatically sync HDFC Bank and AU Bank transaction alerts into your ledger.
+                    </p>
+                  </div>
+                  <Button onClick={connectGmail} disabled={activeAction !== null}>
+                    {activeAction === 'connect' && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Connect Gmail Account
+                  </Button>
+                </div>
+              )}
+
+              <Accordion type="single" collapsible>
+                <AccordionItem value="setup" className="border-none">
+                  <AccordionTrigger className="text-xs text-muted-foreground">
+                    Having trouble? View Gmail API setup checklist
+                  </AccordionTrigger>
+                  <AccordionContent className="text-xs text-muted-foreground space-y-2 pt-1">
+                    <ol className="list-decimal pl-4 space-y-1.5">
+                      <li>Open Google Cloud Console and select your project.</li>
+                      <li>Go to APIs &amp; Services → Library and enable the Gmail API.</li>
+                      <li>Verify your OAuth redirect URI matches <code className="font-mono">GMAIL_REDIRECT_URI</code>.</li>
+                      <li>See <code className="font-mono">docs/GMAIL_SETUP.md</code> for full instructions.</li>
+                    </ol>
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 2: Sync & Backfill */}
+        <TabsContent value="backfill" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Quick Sync</CardTitle>
+              <CardDescription>
+                Fetch recent bank alerts since your last sync or the start of this month
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-3">
+              <Button
+                onClick={syncGmail}
+                disabled={!gmailStatus.connected || activeAction !== null}
+              >
+                {activeAction === 'sync-new' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                Sync New Emails
+              </Button>
+              <Button
+                variant="outline"
+                onClick={syncAllMonth}
+                disabled={!gmailStatus.connected || activeAction !== null}
+              >
+                {activeAction === 'sync-month' && <Loader2 className="h-4 w-4 animate-spin" />}
+                Re-sync Current Month
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base flex items-center gap-2">
+                <CalendarRange className="h-4 w-4" />
+                Historical Backfill
+              </CardTitle>
+              <CardDescription>
+                Import older transactions for any date range without deleting existing data
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={() => applyPreset(30)}>
+                  Last 30 Days
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => applyPreset(90)}>
+                  Last 90 Days
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => applyPreset('month')}>
+                  This Month
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const year = new Date().getFullYear();
+                    setSinceDate(`${year}-08-15`);
+                    setUntilDate(toISODate(new Date()));
+                  }}
+                >
+                  From 15 Aug
+                </Button>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-2">
+                  <Label>Scope</Label>
+                  <Select
+                    value={backfillMode}
+                    onValueChange={(v) => setBackfillMode(v as 'all' | 'salary')}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Banks (HDFC + AU)</SelectItem>
+                      <SelectItem value="salary">Salary / Deposit Credits (HDFC)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="backfill-since">From</Label>
+                  <Input
+                    id="backfill-since"
+                    type="date"
+                    value={sinceDate}
+                    onChange={(e) => setSinceDate(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="backfill-until">To (optional)</Label>
+                  <Input
+                    id="backfill-until"
+                    type="date"
+                    value={untilDate}
+                    onChange={(e) => setUntilDate(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <Button
+                onClick={runBackfill}
+                disabled={!gmailStatus.connected || activeAction !== null}
+              >
+                {activeAction === 'backfill' && <Loader2 className="h-4 w-4 animate-spin" />}
+                Run Backfill
+              </Button>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 3: Danger Zone */}
+        <TabsContent value="danger">
+          <Card className="border-rose-500/30">
+            <CardHeader>
+              <CardTitle className="text-base text-rose-600 dark:text-rose-400 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4" />
+                Danger Zone
+              </CardTitle>
+              <CardDescription>
+                Destructive actions for local development and testing
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="text-sm">
+                <div className="font-medium">Reset Synced Transactions</div>
+                <p className="text-xs text-muted-foreground">
+                  Deletes all synced transactions and resets the Gmail sync cursor (disabled in production).
+                </p>
+              </div>
+
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="destructive" size="sm" disabled={activeAction !== null}>
+                    <Trash2 className="h-4 w-4" />
+                    Reset Data
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete all synced transactions?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This permanently removes all transactions for your account and clears the
+                      Gmail sync cursor. This action cannot be undone.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={resetSync}
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    >
+                      Yes, Delete Everything
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
 }
 
 export default Settings;

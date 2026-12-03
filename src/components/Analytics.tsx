@@ -1,9 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
-  PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer,
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, BarChart, Bar, Legend
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  XAxis,
+  YAxis,
 } from 'recharts';
-import './Analytics.css';
+import { RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
+import { formatINR } from '@/lib/format';
 
 const FIXED_CATEGORIES = new Set(['Rent', 'Food & Dining']);
 
@@ -17,18 +35,12 @@ function categoryAmount(amount: number | string): number {
 }
 
 function formatAxisRupee(value: number): string {
-  const abs = Math.abs(value);
-  const sign = value < 0 ? '-' : '';
-  if (abs >= 10_000_000) return `${sign}₹${Number((abs / 10_000_000).toFixed(1))}Cr`;
-  if (abs >= 100_000) return `${sign}₹${Number((abs / 100_000).toFixed(1))}L`;
-  if (abs >= 1000) return `${sign}₹${Number((abs / 1000).toFixed(1))}k`;
-  return `${sign}₹${Math.round(abs)}`;
+  return formatINR(value, { compact: true });
 }
 
 function fillMonthGaps(trends: MonthlyTrend[]): MonthlyTrend[] {
   if (trends.length < 2) return trends;
-
-  const byKey = new Map(trends.map((trend) => [trend.month, trend]));
+  const byKey = new Map(trends.map((t) => [t.month, t]));
   const [startYear, startMonth] = trends[0].month.split('-').map(Number);
   const [endYear, endMonth] = trends[trends.length - 1].month.split('-').map(Number);
   const filled: MonthlyTrend[] = [];
@@ -37,15 +49,12 @@ function fillMonthGaps(trends: MonthlyTrend[]): MonthlyTrend[] {
   let month = startMonth;
   while (year < endYear || (year === endYear && month <= endMonth)) {
     const key = `${year}-${String(month).padStart(2, '0')}`;
-    const existing = byKey.get(key);
-    if (existing) {
-      filled.push(existing);
-    } else {
-      filled.push({
+    filled.push(
+      byKey.get(key) || {
         month: key,
         label: new Date(year, month - 1, 1).toLocaleDateString('en-IN', {
           month: 'short',
-          year: 'numeric'
+          year: 'numeric',
         }),
         income: 0,
         expenses: 0,
@@ -53,17 +62,15 @@ function fillMonthGaps(trends: MonthlyTrend[]): MonthlyTrend[] {
         invested: 0,
         incomeCount: 0,
         expenseCount: 0,
-        totalTransactions: 0
-      });
-    }
-
+        totalTransactions: 0,
+      }
+    );
     month += 1;
     if (month > 12) {
       month = 1;
       year += 1;
     }
   }
-
   return filled;
 }
 
@@ -141,11 +148,27 @@ interface OverviewData {
   };
 }
 
-interface CustomTooltipProps {
-  active?: boolean;
-  payload?: any[];
-  label?: any;
-}
+const CHART_PALETTE = [
+  '#03b65c',
+  '#f43f5e',
+  '#008d41',
+  '#f59e0b',
+  '#00a44e',
+  '#03b65c',
+  '#1fc36d',
+  '#53cb80',
+];
+
+const cashFlowChartConfig: ChartConfig = {
+  income: { label: 'Income', color: '#03b65c' },
+  expenses: { label: 'Expenses', color: '#f43f5e' },
+  invested: { label: 'Invested', color: '#008d41' },
+};
+
+const dailyChartConfig: ChartConfig = {
+  income: { label: 'Income', color: '#03b65c' },
+  expense: { label: 'Expenses', color: '#f43f5e' },
+};
 
 function Analytics() {
   const [viewMode, setViewMode] = useState<ViewMode>('overview');
@@ -168,38 +191,27 @@ function Analytics() {
         if (viewMode === 'overview') {
           const response = await fetch('/api/analytics/overview', {
             headers: { Authorization: `Bearer ${token}` },
-            signal: controller.signal
+            signal: controller.signal,
           });
-
-          if (!response.ok) {
-            throw new Error('Failed to load analytics overview');
-          }
-
+          if (!response.ok) throw new Error('Failed to load analytics overview');
           setOverview(await response.json());
           return;
         }
 
-        const response = await fetch(`/api/analytics/stats?month=${encodeURIComponent(selectedMonth)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal
-        });
-
-        if (!response.ok) {
-          throw new Error('Failed to load month analytics');
-        }
-
+        const response = await fetch(
+          `/api/analytics/stats?month=${encodeURIComponent(selectedMonth)}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          }
+        );
+        if (!response.ok) throw new Error('Failed to load month analytics');
         setAnalytics(await response.json());
-      } catch (loadError) {
+      } catch (err) {
         if (controller.signal.aborted) return;
-        console.error('Error fetching analytics:', loadError);
-        setError(loadError instanceof Error ? loadError.message : 'Unable to load analytics');
-        if (viewMode !== 'overview') {
-          setAnalytics(null);
-        }
+        setError(err instanceof Error ? err.message : 'Unable to load analytics');
       } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
@@ -207,1016 +219,394 @@ function Analytics() {
     return () => controller.abort();
   }, [viewMode, selectedMonth, reloadKey]);
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0
-    }).format(amount || 0);
-  };
+  const trendSeries = useMemo(
+    () => (overview ? fillMonthGaps(overview.monthlyTrends) : []),
+    [overview]
+  );
 
-  const getCategoryColor = (category: string) => {
-    const colors: Record<string, string> = {
-      'Food & Dining': '#f59e55',
-      'Transportation': '#5aa9ff',
-      'Shopping': '#d78bff',
-      'Bills & Utilities': '#8d95ff',
-      'Entertainment': '#45c9e5',
-      'Healthcare': '#3ecf9e',
-      'Salary': '#2fc98f',
-      'Digital Payments': '#4f8eff',
-      'Investment': '#33cf97',
-      'Rent': '#ff7a87',
-      'Credit Card Bill': '#f7b955',
-      'Uncategorized': '#95a3b3'
+  const activeCategories =
+    viewMode === 'overview'
+      ? overview?.categoryBreakdown || []
+      : analytics?.categoryBreakdown || [];
+
+  const fixedVariable = useMemo(() => {
+    let fixed = 0;
+    let variable = 0;
+    for (const item of activeCategories) {
+      const amt = categoryAmount(item.amount);
+      if (FIXED_CATEGORIES.has(item.category)) fixed += amt;
+      else variable += amt;
+    }
+    const total = fixed + variable;
+    return {
+      fixed,
+      variable,
+      fixedPct: total > 0 ? Math.round((fixed / total) * 100) : 0,
+      variablePct: total > 0 ? Math.round((variable / total) * 100) : 0,
     };
-    return colors[category] || '#95a3b3';
-  };
-
-  const getCategoryEmoji = (category: string) => {
-    const emojis: Record<string, string> = {
-      'Food & Dining': '🍔',
-      'Transportation': '🚗',
-      'Shopping': '🛍️',
-      'Bills & Utilities': '💡',
-      'Entertainment': '🎬',
-      'Healthcare': '🏥',
-      'Salary': '💰',
-      'Digital Payments': '💳',
-      'Investment': '📈',
-      'Rent': '🏠',
-      'Credit Card Bill': '💳',
-      'Uncategorized': '📦'
-    };
-    return emojis[category] || '📦';
-  };
-
-  const CustomPieTooltip = ({ active, payload }: CustomTooltipProps) => {
-    if (active && payload && payload.length) {
-      return (
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.95)',
-          backdropFilter: 'blur(10px)',
-          border: '1px solid rgba(0,0,0,0.05)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.08)',
-          borderRadius: '12px',
-          padding: '12px 16px',
-          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
-        }}>
-          <p style={{ margin: 0, fontWeight: 600, color: '#1c1c1e', fontSize: '14px' }}>
-            {getCategoryEmoji(payload[0].name)} {payload[0].name}
-          </p>
-          <p style={{ margin: '4px 0 0 0', color: payload[0].payload.fill, fontWeight: 700, fontSize: '16px' }}>
-            {formatCurrency(payload[0].value)}
-          </p>
-        </div>
-      );
-    }
-    return null;
-  };
-
-  const CustomAreaTooltip = ({ active, payload, label }: CustomTooltipProps) => {
-    if (active && payload && payload.length) {
-      return (
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.95)',
-          backdropFilter: 'blur(10px)',
-          border: '1px solid rgba(0,0,0,0.05)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.08)',
-          borderRadius: '12px',
-          padding: '12px 16px',
-          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
-        }}>
-          <p style={{ margin: 0, color: '#8e8e93', fontSize: '12px', fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Day {label}
-          </p>
-          {payload.map((entry, index) => (
-            <p key={index} style={{ margin: '6px 0 0 0', color: entry.color, fontWeight: 600, fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: entry.color, display: 'inline-block' }}></span>
-              {entry.name}: {formatCurrency(entry.value)}
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
-
-  const CustomMonthlyTooltip = ({ active, payload, label }: CustomTooltipProps) => {
-    if (active && payload && payload.length) {
-      return (
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.95)',
-          backdropFilter: 'blur(10px)',
-          border: '1px solid rgba(0,0,0,0.05)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.08)',
-          borderRadius: '12px',
-          padding: '12px 16px',
-          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
-        }}>
-          <p style={{ margin: 0, color: '#8e8e93', fontSize: '12px', fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            {label}
-          </p>
-          {payload.map((entry, index) => (
-            <p key={index} style={{ margin: '6px 0 0 0', color: entry.color, fontWeight: 600, fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: entry.color, display: 'inline-block' }}></span>
-              {entry.name}: {formatCurrency(entry.value)}
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
-
-  const openMonthDetail = (monthKey: string) => {
-    setSelectedMonth(monthKey);
-    setViewMode('month');
-  };
-
-  const retryLoad = () => setReloadKey((key) => key + 1);
-
-  const viewToggle = (
-    <div className="view-toggle" role="group" aria-label="Analytics view">
-      <button
-        type="button"
-        className={viewMode === 'overview' ? 'active' : undefined}
-        aria-pressed={viewMode === 'overview'}
-        onClick={() => setViewMode('overview')}
-      >
-        Overview
-      </button>
-      <button
-        type="button"
-        className={viewMode === 'month' ? 'active' : undefined}
-        aria-pressed={viewMode === 'month'}
-        onClick={() => setViewMode('month')}
-      >
-        Month Detail
-      </button>
-    </div>
-  );
-
-  const errorBanner = error ? (
-    <div className="analytics-error" role="alert">
-      <span>{error}</span>
-      <button type="button" className="retry-btn" onClick={retryLoad}>Retry</button>
-    </div>
-  ) : null;
-
-  const monthPicker = viewMode === 'month' ? (
-    <div className="month-selector">
-      <label htmlFor="month">Month:</label>
-      <input
-        type="month"
-        id="month"
-        value={selectedMonth}
-        onChange={(e) => setSelectedMonth(e.target.value)}
-        max={currentMonthKey()}
-        className="month-input"
-      />
-    </div>
-  ) : null;
-
-  if (loading) {
-    return (
-      <div className="analytics-page">
-        <div className="page-header">
-          <div className="header-content">
-            <h1>Monthly Analytics</h1>
-            <p className="subtitle">
-              {viewMode === 'overview' ? 'Overview across all months' : 'Single-month spending insights'}
-            </p>
-          </div>
-          <div className="header-controls">
-            {viewToggle}
-            {monthPicker}
-          </div>
-        </div>
-        <div className="page-loading">
-          <div className="spinner"></div>
-          <p>Loading analytics...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // ─── Overview (all months) ───────────────────────────────────────────────
-  if (viewMode === 'overview') {
-    if (!overview || overview.monthlyTrends.length === 0) {
-      return (
-        <div className="analytics-page">
-          <div className="page-header">
-            <div className="header-content">
-              <h1>Monthly Analytics</h1>
-              <p className="subtitle">Overview across all months</p>
-            </div>
-            <div className="header-controls">
-              {viewToggle}
-            </div>
-          </div>
-          {errorBanner}
-          <div className="empty-state">
-            <div className="empty-icon">📊</div>
-            <h3>{error ? 'Could not load analytics' : 'No analytics data available'}</h3>
-            <p>
-              {error
-                ? 'Check your connection and try again'
-                : 'Sync your Gmail to start seeing insights across months'}
-            </p>
-            {error && (
-              <button type="button" className="retry-btn" onClick={retryLoad}>Retry</button>
-            )}
-          </div>
-
-        </div>
-      );
-    }
-
-    const { summary, monthlyTrends, mostSpentCategory, highlights } = overview;
-    const fixedBreakdown = (overview.categoryBreakdown || []).filter(
-      cat => FIXED_CATEGORIES.has(cat.category)
-    );
-    const variableBreakdown = (overview.categoryBreakdown || []).filter(
-      cat => !FIXED_CATEGORIES.has(cat.category)
-    );
-    const pieBreakdown = overview.categoryBreakdown || [];
-    const showComparativeHighlights = summary.monthsWithData > 1;
-    const showWorstSavings = Boolean(
-      showComparativeHighlights
-      && highlights.worstSavingsMonth
-      && highlights.bestSavingsMonth
-      && highlights.worstSavingsMonth.month !== highlights.bestSavingsMonth.month
-    );
-    const chartTrends = fillMonthGaps(monthlyTrends).map((m) => ({
-      ...m,
-      Income: m.income,
-      Expenses: m.expenses,
-      Savings: m.savings,
-      Invested: m.invested
-    }));
-
-    return (
-      <div className="analytics-page">
-        <div className="page-header">
-          <div className="header-content">
-            <h1>Monthly Analytics</h1>
-            <p className="subtitle">
-              Overview across all {summary.monthsWithData} month{summary.monthsWithData !== 1 ? 's' : ''}
-            </p>
-          </div>
-          <div className="header-controls">
-            {viewToggle}
-          </div>
-        </div>
-        {errorBanner}
-
-        <div className="summary-grid">
-          <div className="summary-card income">
-            <div className="summary-icon">💰</div>
-            <div className="summary-content">
-              <p className="summary-label">Total Income</p>
-              <h3 className="summary-value positive">{formatCurrency(summary.totalIncome)}</h3>
-              <p className="summary-meta">Avg {formatCurrency(summary.avgMonthlyIncome)} / month</p>
-            </div>
-          </div>
-
-          <div className="summary-card avg-spending">
-            <div className="summary-icon">📉</div>
-            <div className="summary-content">
-              <p className="summary-label">Total Expenses</p>
-              <h3 className="summary-value negative">{formatCurrency(summary.totalExpenses)}</h3>
-              <p className="summary-meta">Avg {formatCurrency(summary.avgMonthlyExpenses)} / month</p>
-            </div>
-          </div>
-
-          <div className="summary-card savings">
-            <div className="summary-icon">💎</div>
-            <div className="summary-content">
-              <p className="summary-label">Total Savings</p>
-              <h3 className={`summary-value ${summary.totalSavings >= 0 ? 'positive' : 'negative'}`}>
-                {formatCurrency(summary.totalSavings)}
-              </h3>
-              <p className="summary-meta">Avg {formatCurrency(summary.avgMonthlySavings)} / month</p>
-            </div>
-          </div>
-
-          <div className="summary-card invested">
-            <div className="summary-icon">📈</div>
-            <div className="summary-content">
-              <p className="summary-label">Total Invested</p>
-              <h3 className="summary-value">{formatCurrency(summary.totalInvested)}</h3>
-              <p className="summary-meta">Not counted as expense</p>
-            </div>
-          </div>
-
-          <div className="summary-card top-category">
-            <div className="summary-icon">
-              {mostSpentCategory ? getCategoryEmoji(mostSpentCategory.category) : '🏆'}
-            </div>
-            <div className="summary-content">
-              <p className="summary-label">Top Category (All Time)</p>
-              <h3 className="summary-value-text">
-                {mostSpentCategory ? mostSpentCategory.category : 'N/A'}
-              </h3>
-              <p className="summary-meta">
-                {mostSpentCategory
-                  ? `${formatCurrency(mostSpentCategory.amount)} · ${mostSpentCategory.percentage}%`
-                  : '-'}
-              </p>
-            </div>
-          </div>
-
-          <div className="summary-card transactions">
-            <div className="summary-icon">🔢</div>
-            <div className="summary-content">
-              <p className="summary-label">Transactions</p>
-              <h3 className="summary-value">{summary.totalTransactions}</h3>
-              <p className="summary-meta">Across {summary.monthsWithData} months</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Monthly trend chart */}
-        <div className="charts-section flush-top">
-          <div className="analytics-card chart-card full-width">
-            <div className="card-header">
-              <h3>Month-over-Month Trends</h3>
-              <span className="badge">Income vs Expenses</span>
-            </div>
-            <div className="chart-container tall">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={chartTrends}
-                  margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
-                  onClick={(state) => {
-                    const payload = (state as { activePayload?: Array<{ payload?: MonthlyTrend }> } | undefined)
-                      ?.activePayload?.[0]?.payload;
-                    if (payload?.month) openMonthDetail(payload.month);
-                  }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5EA" />
-                  <XAxis
-                    dataKey="label"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
-                    tickMargin={10}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
-                    tickMargin={10}
-                    tickFormatter={formatAxisRupee}
-                  />
-                  <RechartsTooltip content={<CustomMonthlyTooltip />} cursor={{ fill: 'rgba(0,0,0,0.04)' }} />
-                  <Legend />
-                  <Bar dataKey="Income" fill="#2fc98f" radius={[6, 6, 0, 0]} maxBarSize={40} cursor="pointer" />
-                  <Bar dataKey="Expenses" fill="#ff7a87" radius={[6, 6, 0, 0]} maxBarSize={40} cursor="pointer" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="analytics-card chart-card full-width">
-            <div className="card-header">
-              <h3>Savings Trend</h3>
-              <span className="badge">All Months</span>
-            </div>
-            <div className="chart-container medium">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartTrends} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="colorSavingsOverview" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#2fc98f" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#2fc98f" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5EA" />
-                  <XAxis
-                    dataKey="label"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
-                    tickMargin={10}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
-                    tickMargin={10}
-                    tickFormatter={formatAxisRupee}
-                  />
-                  <RechartsTooltip content={<CustomMonthlyTooltip />} cursor={{ stroke: '#C7C7CC', strokeWidth: 1, strokeDasharray: '4 4' }} />
-                  <Area
-                    type="monotone"
-                    dataKey="Savings"
-                    stroke="#2fc98f"
-                    strokeWidth={3}
-                    fill="url(#colorSavingsOverview)"
-                    activeDot={{ r: 6, fill: '#2fc98f', stroke: '#fff', strokeWidth: 2 }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-
-        <div className="analytics-grid" style={{ marginTop: 'var(--spacing-xl)' }}>
-          {/* Category Breakdown */}
-          <div className="analytics-card category-breakdown">
-            <div className="card-header">
-              <h3>All-Time Spending Breakdown</h3>
-              <span className="badge">Top {Math.min(variableBreakdown.length, 8)}</span>
-            </div>
-
-            {variableBreakdown.length === 0 ? (
-              <div className="empty-message">
-                <p>No variable expense data yet</p>
-              </div>
-            ) : (
-              <div className="category-list">
-                {variableBreakdown.slice(0, 8).map((cat) => (
-                  <div key={cat.category} className="category-item">
-                    <div className="category-info">
-                      <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
-                      <div className="category-details">
-                        <span className="category-name">{cat.category}</span>
-                        <span className="category-count">{cat.count} transactions</span>
-                      </div>
-                    </div>
-                    <div className="category-stats">
-                      <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
-                      <span className="category-percentage">{cat.percentage}%</span>
-                    </div>
-                    <div
-                      className="category-bar"
-                      style={{
-                        width: `${Math.min(Number(cat.percentage), 100)}%`,
-                        backgroundColor: getCategoryColor(cat.category)
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {fixedBreakdown.length > 0 && (
-              <div className="fixed-expenses-section">
-                <div className="card-header">
-                  <h3>Fixed &amp; Essential</h3>
-                  <span className="badge">Rent &amp; Food</span>
-                </div>
-                <div className="category-list">
-                  {fixedBreakdown.map((cat) => (
-                    <div key={cat.category} className="category-item">
-                      <div className="category-info">
-                        <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
-                        <div className="category-details">
-                          <span className="category-name">{cat.category}</span>
-                          <span className="category-count">{cat.count} transactions</span>
-                        </div>
-                      </div>
-                      <div className="category-stats">
-                        <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
-                        <span className="category-percentage">Fixed</span>
-                      </div>
-                      <div
-                        className="category-bar"
-                        style={{
-                          width: '100%',
-                          backgroundColor: getCategoryColor(cat.category),
-                          opacity: 0.6
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Highlights */}
-          <div className="analytics-card insights">
-            <div className="card-header">
-              <h3>Highlights</h3>
-            </div>
-            <div className="insights-content">
-              {highlights.bestSavingsMonth && (
-                <div className="insight-item">
-                  <div className="insight-icon">🏆</div>
-                  <div className="insight-text">
-                    <h4>Best Savings Month</h4>
-                    <p>
-                      {highlights.bestSavingsMonth.label}: saved{' '}
-                      {formatCurrency(highlights.bestSavingsMonth.savings)}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {showComparativeHighlights && highlights.highestSpendMonth && (
-                <div className="insight-item">
-                  <div className="insight-icon">📊</div>
-                  <div className="insight-text">
-                    <h4>Highest Spend Month</h4>
-                    <p>
-                      {highlights.highestSpendMonth.label}: spent{' '}
-                      {formatCurrency(highlights.highestSpendMonth.expenses)}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {showWorstSavings && highlights.worstSavingsMonth && (
-                <div className="insight-item">
-                  <div className="insight-icon">
-                    {highlights.worstSavingsMonth.savings >= 0 ? '📌' : '⚠️'}
-                  </div>
-                  <div className="insight-text">
-                    <h4>
-                      {highlights.worstSavingsMonth.savings >= 0 ? 'Lowest Savings Month' : 'Biggest Deficit Month'}
-                    </h4>
-                    <p>
-                      {highlights.worstSavingsMonth.label}:{' '}
-                      {highlights.worstSavingsMonth.savings >= 0
-                        ? `saved ${formatCurrency(highlights.worstSavingsMonth.savings)}`
-                        : `deficit of ${formatCurrency(Math.abs(highlights.worstSavingsMonth.savings))}`}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {mostSpentCategory && (
-                <div className="insight-item">
-                  <div className="insight-icon">🎯</div>
-                  <div className="insight-text">
-                    <h4>Top Spending Category</h4>
-                    <p>
-                      {mostSpentCategory.category} accounts for {mostSpentCategory.percentage}% of all expenses
-                      ({formatCurrency(mostSpentCategory.amount)}).
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Category pie + monthly table */}
-        <div className="charts-section">
-          <div className="analytics-card chart-card pie-chart-card">
-            <div className="card-header">
-              <h3>Category Distribution</h3>
-              <span className="badge">All expenses</span>
-            </div>
-            <div className="chart-container tall">
-              {pieBreakdown.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={pieBreakdown.map(c => ({
-                        name: c.category,
-                        value: categoryAmount(c.amount)
-                      }))}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={85}
-                      outerRadius={115}
-                      paddingAngle={3}
-                      dataKey="value"
-                      stroke="none"
-                      cornerRadius={6}
-                    >
-                      {pieBreakdown.map((entry) => (
-                        <Cell key={entry.category} fill={getCategoryColor(entry.category)} style={{ outline: 'none' }} />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip content={<CustomPieTooltip />} cursor={{ fill: 'transparent' }} />
-                  </PieChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="empty-chart">
-                  <div className="empty-icon">📊</div>
-                  <p>No category data available</p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="analytics-card chart-card">
-            <div className="card-header">
-              <h3>Month-by-Month Summary</h3>
-              <span className="badge">{monthlyTrends.length} months</span>
-            </div>
-            <div className="months-table-wrap">
-              <table className="months-table">
-                <thead>
-                  <tr>
-                    <th>Month</th>
-                    <th className="num">Income</th>
-                    <th className="num">Expenses</th>
-                    <th className="num">Savings</th>
-                    <th className="num">Invested</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...monthlyTrends].reverse().map((m) => (
-                    <tr
-                      key={m.month}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`View ${m.label} details`}
-                      onClick={() => openMonthDetail(m.month)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          openMonthDetail(m.month);
-                        }
-                      }}
-                    >
-                      <td className="month-label">{m.label}</td>
-                      <td className="num">{formatCurrency(m.income)}</td>
-                      <td className="num">{formatCurrency(m.expenses)}</td>
-                      <td className={`num ${m.savings >= 0 ? 'positive' : 'negative'}`}>
-                        {formatCurrency(m.savings)}
-                      </td>
-                      <td className="num">{formatCurrency(m.invested)}</td>
-                      <td className="num">
-                        <span className="view-link">View →</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-      </div>
-    );
-  }
-
-  // ─── Month Detail (single month) ─────────────────────────────────────────
-  if (!analytics) {
-    return (
-      <div className="analytics-page">
-        <div className="page-header">
-          <div className="header-content">
-            <h1>Monthly Analytics</h1>
-            <p className="subtitle">Single-month spending insights</p>
-          </div>
-          <div className="header-controls">
-            {viewToggle}
-            {monthPicker}
-          </div>
-        </div>
-        {errorBanner}
-        <div className="empty-state">
-          <div className="empty-icon">📊</div>
-          <h3>{error ? 'Could not load this month' : 'No analytics data for this month'}</h3>
-          <p>{error ? 'Check your connection and try again' : 'Sync your Gmail or pick another month'}</p>
-          {error && (
-            <button type="button" className="retry-btn" onClick={retryLoad}>Retry</button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  const { summary, mostSpentCategory } = analytics;
-
-  const fixedBreakdown = (analytics.categoryBreakdown || []).filter(
-    cat => FIXED_CATEGORIES.has(cat.category)
-  );
-
-  const variableBreakdown = (analytics.categoryBreakdown || []).filter(
-    cat => !FIXED_CATEGORIES.has(cat.category)
-  );
+  }, [activeCategories]);
 
   return (
-    <div className="analytics-page">
-      <div className="page-header">
-        <div className="header-content">
-          <h1>Monthly Analytics</h1>
-          <p className="subtitle">Single-month spending insights and trends</p>
-        </div>
-        <div className="header-controls">
-          {viewToggle}
-          {monthPicker}
-        </div>
-      </div>
-      {errorBanner}
-
-      <div className="summary-grid">
-        <div className="summary-card savings">
-          <div className="summary-icon">💎</div>
-          <div className="summary-content">
-            <p className="summary-label">Savings</p>
-            <h3 className={`summary-value ${summary.savings >= 0 ? 'positive' : 'negative'}`}>
-              {formatCurrency(summary.savings)}
-            </h3>
-            <p className="summary-meta">
-              {summary.savings >= 0 ? '📈 Surplus' : '📉 Deficit'}
-            </p>
-          </div>
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Analytics</h1>
+          <p className="text-sm text-muted-foreground">
+            Income, spending, investments, and category distribution
+          </p>
         </div>
 
-        <div className="summary-card avg-spending">
-          <div className="summary-icon">📊</div>
-          <div className="summary-content">
-            <p className="summary-label">Avg Daily Spending</p>
-            <h3 className="summary-value">{formatCurrency(summary.avgDailySpending)}</h3>
-            <p className="summary-meta">Per day</p>
-          </div>
-        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as ViewMode)}>
+            <TabsList>
+              <TabsTrigger value="overview">All Months</TabsTrigger>
+              <TabsTrigger value="month">Monthly</TabsTrigger>
+            </TabsList>
+          </Tabs>
 
-        <div className="summary-card top-category">
-          <div className="summary-icon">
-            {mostSpentCategory ? getCategoryEmoji(mostSpentCategory.category) : '🏆'}
-          </div>
-          <div className="summary-content">
-            <p className="summary-label">Top Category</p>
-            <h3 className="summary-value-text">
-              {mostSpentCategory ? mostSpentCategory.category : 'N/A'}
-            </h3>
-            <p className="summary-meta">
-              {mostSpentCategory ? formatCurrency(mostSpentCategory.amount) : '-'}
-            </p>
-          </div>
-        </div>
-
-        <div className="summary-card transactions">
-          <div className="summary-icon">🔢</div>
-          <div className="summary-content">
-            <p className="summary-label">Transactions</p>
-            <h3 className="summary-value">{summary.totalTransactions}</h3>
-            <p className="summary-meta">
-              {summary.expenseCount} expenses • {summary.incomeCount} income
-              {summary.investmentCount > 0 ? ` • ${summary.investmentCount} invested` : ''}
-            </p>
-          </div>
-        </div>
-
-        <div className="summary-card invested">
-          <div className="summary-icon">📈</div>
-          <div className="summary-content">
-            <p className="summary-label">Invested</p>
-            <h3 className="summary-value">{formatCurrency(summary.totalInvested)}</h3>
-            <p className="summary-meta">
-              {summary.investmentCount > 0
-                ? `${summary.investmentCount} transaction${summary.investmentCount !== 1 ? 's' : ''} · not counted as expense`
-                : 'No investments this month'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="analytics-grid">
-        <div className="analytics-card category-breakdown">
-          <div className="card-header">
-            <h3>Spending Breakdown</h3>
-            <span className="badge">Top {Math.min(variableBreakdown.length, 8)}</span>
-          </div>
-
-          {variableBreakdown.length === 0 ? (
-            <div className="empty-message">
-              <p>No variable expense data for this month</p>
-            </div>
-          ) : (
-            <div className="category-list">
-              {variableBreakdown.slice(0, 8).map((cat) => (
-                <div key={cat.category} className="category-item">
-                  <div className="category-info">
-                    <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
-                    <div className="category-details">
-                      <span className="category-name">{cat.category}</span>
-                      <span className="category-count">{cat.count} transactions</span>
-                    </div>
-                  </div>
-                  <div className="category-stats">
-                    <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
-                    <span className="category-percentage">{cat.percentage}%</span>
-                  </div>
-                  <div
-                    className="category-bar"
-                    style={{
-                      width: `${Math.min(Number(cat.percentage), 100)}%`,
-                      backgroundColor: getCategoryColor(cat.category)
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
+          {viewMode === 'month' && (
+            <Input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="w-[165px]"
+              aria-label="Select month"
+            />
           )}
+        </div>
+      </div>
 
-          {fixedBreakdown.length > 0 && (
-            <div className="fixed-expenses-section">
-              <div className="card-header">
-                <h3>Fixed &amp; Essential</h3>
-                <span className="badge">Rent &amp; Food</span>
-              </div>
-              <div className="category-list">
-                {fixedBreakdown.map((cat) => (
-                  <div key={cat.category} className="category-item">
-                    <div className="category-info">
-                      <span className="category-emoji">{getCategoryEmoji(cat.category)}</span>
-                      <div className="category-details">
-                        <span className="category-name">{cat.category}</span>
-                        <span className="category-count">{cat.count} transactions</span>
-                      </div>
-                    </div>
-                    <div className="category-stats">
-                      <span className="category-amount">{formatCurrency(categoryAmount(cat.amount))}</span>
-                      <span className="category-percentage">Fixed</span>
-                    </div>
-                    <div
-                      className="category-bar"
-                      style={{
-                        width: '100%',
-                        backgroundColor: getCategoryColor(cat.category),
-                        opacity: 0.6
-                      }}
+      {error && (
+        <Alert variant="destructive" className="flex items-center justify-between">
+          <AlertDescription>{error}</AlertDescription>
+          <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </Button>
+        </Alert>
+      )}
+
+      {loading ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Card key={i}>
+                <CardContent className="p-5 space-y-2">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-7 w-28" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+          <Card>
+            <CardContent className="p-6">
+              <Skeleton className="h-[300px] w-full" />
+            </CardContent>
+          </Card>
+        </div>
+      ) : viewMode === 'overview' && overview ? (
+        <>
+          {/* Overview KPIs */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Total Income</div>
+                <div className="mt-1.5 text-xl sm:text-2xl font-bold text-brand-3 dark:text-brand-6 tabular-nums">
+                  {formatINR(overview.summary.totalIncome)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  Avg {formatINR(overview.summary.avgMonthlyIncome, { compact: true })}/mo
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Total Expenses</div>
+                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                  {formatINR(overview.summary.totalExpenses)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  Avg {formatINR(overview.summary.avgMonthlyExpenses, { compact: true })}/mo
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Net Savings</div>
+                <div
+                  className={`mt-1.5 text-xl sm:text-2xl font-bold tabular-nums ${
+                    overview.summary.totalSavings >= 0
+                      ? 'text-brand-3 dark:text-brand-6'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {formatINR(overview.summary.totalSavings)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  Across {overview.summary.monthsWithData} months
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Total Invested</div>
+                <div className="mt-1.5 text-xl sm:text-2xl font-bold text-brand-2 dark:text-brand-6 tabular-nums">
+                  {formatINR(overview.summary.totalInvested)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {overview.summary.totalTransactions} total txns
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Monthly Cash Flow Area Chart */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Monthly Cash Flow</CardTitle>
+              <CardDescription>Income, expenses, and investments over time</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {trendSeries.length === 0 ? (
+                <div className="h-[260px] flex items-center justify-center text-sm text-muted-foreground">
+                  No monthly trend data yet.
+                </div>
+              ) : (
+                <ChartContainer config={cashFlowChartConfig} className="h-[300px]">
+                  <AreaChart data={trendSeries} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} />
+                    <YAxis
+                      tickFormatter={formatAxisRupee}
+                      tickLine={false}
+                      axisLine={false}
+                      width={60}
+                      fontSize={12}
                     />
+                    <ChartTooltip
+                      content={
+                        <ChartTooltipContent valueFormatter={(v) => formatINR(v)} />
+                      }
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="income"
+                      stroke="#03b65c"
+                      fill="#03b65c"
+                      fillOpacity={0.14}
+                      strokeWidth={2}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="expenses"
+                      stroke="#f43f5e"
+                      fill="#f43f5e"
+                      fillOpacity={0.12}
+                      strokeWidth={2}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="invested"
+                      stroke="#008d41"
+                      fill="#008d41"
+                      fillOpacity={0.12}
+                      strokeWidth={2}
+                    />
+                  </AreaChart>
+                </ChartContainer>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      ) : viewMode === 'month' && analytics ? (
+        <>
+          {/* Monthly KPIs */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Net Savings</div>
+                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                  {formatINR(analytics.summary.savings)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {analytics.summary.totalTransactions} transactions
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Avg Daily Spend</div>
+                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                  {formatINR(analytics.summary.avgDailySpending)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {analytics.summary.expenseCount} debits
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Invested</div>
+                <div className="mt-1.5 text-xl sm:text-2xl font-bold text-brand-2 dark:text-brand-6 tabular-nums">
+                  {formatINR(analytics.summary.totalInvested)}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {analytics.summary.investmentCount} entries
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="text-xs font-medium text-muted-foreground">Top Category</div>
+                <div className="mt-1.5 text-lg font-bold truncate">
+                  {analytics.mostSpentCategory?.category || '—'}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {analytics.mostSpentCategory
+                    ? `${formatINR(analytics.mostSpentCategory.amount)} (${analytics.mostSpentCategory.percentage}%)`
+                    : 'No expenses'}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Daily Spending Bar Chart */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Daily Cash Flow</CardTitle>
+              <CardDescription>Daily income vs. expenses for {selectedMonth}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {analytics.dailySpending.length === 0 ? (
+                <div className="h-[260px] flex items-center justify-center text-sm text-muted-foreground">
+                  No daily spending data for this month.
+                </div>
+              ) : (
+                <ChartContainer config={dailyChartConfig} className="h-[280px]">
+                  <BarChart data={analytics.dailySpending}>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                    <XAxis dataKey="day" tickLine={false} axisLine={false} fontSize={12} />
+                    <YAxis
+                      tickFormatter={formatAxisRupee}
+                      tickLine={false}
+                      axisLine={false}
+                      width={56}
+                      fontSize={12}
+                    />
+                    <ChartTooltip
+                      content={
+                        <ChartTooltipContent valueFormatter={(v) => formatINR(v)} />
+                      }
+                    />
+                    <Bar dataKey="income" fill="#03b65c" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="expense" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ChartContainer>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      ) : null}
+
+      {/* Category Breakdown + Fixed vs Variable Split */}
+      {!loading && activeCategories.length > 0 && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Category Breakdown</CardTitle>
+              <CardDescription>Share of expenses by category</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-6 sm:grid-cols-2 items-center">
+              <ChartContainer config={{}} className="h-[220px]">
+                <PieChart>
+                  <Pie
+                    data={activeCategories.map((c) => ({
+                      name: c.category,
+                      value: categoryAmount(c.amount),
+                    }))}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={52}
+                    outerRadius={82}
+                    paddingAngle={2}
+                  >
+                    {activeCategories.map((_, idx) => (
+                      <Cell key={idx} fill={CHART_PALETTE[idx % CHART_PALETTE.length]} />
+                    ))}
+                  </Pie>
+                  <ChartTooltip
+                    content={<ChartTooltipContent valueFormatter={(v) => formatINR(v)} />}
+                  />
+                </PieChart>
+              </ChartContainer>
+
+              <div className="space-y-2.5">
+                {activeCategories.slice(0, 6).map((cat, idx) => (
+                  <div key={cat.category} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: CHART_PALETTE[idx % CHART_PALETTE.length] }}
+                      />
+                      <span className="truncate font-medium">{cat.category}</span>
+                    </div>
+                    <span className="tabular-nums text-muted-foreground shrink-0">
+                      {formatINR(categoryAmount(cat.amount))} ({cat.percentage}%)
+                    </span>
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-        </div>
+            </CardContent>
+          </Card>
 
-        <div className="analytics-card insights">
-          <div className="card-header">
-            <h3>Spending Insights</h3>
-          </div>
-
-          <div className="insights-content">
-            <div className="insight-item">
-              <div className="insight-icon">
-                {summary.savings >= 0 ? '✅' : '⚠️'}
-              </div>
-              <div className="insight-text">
-                <h4>Budget Health</h4>
-                <p>
-                  {summary.savings >= 0
-                    ? `Great! You saved ${formatCurrency(summary.savings)} this month.`
-                    : `You're ${formatCurrency(Math.abs(summary.savings))} over budget.`
-                  }
-                </p>
-              </div>
-            </div>
-
-            {mostSpentCategory && (
-              <div className="insight-item">
-                <div className="insight-icon">🎯</div>
-                <div className="insight-text">
-                  <h4>Top Spending</h4>
-                  <p>
-                    You spent {mostSpentCategory.percentage}% ({formatCurrency(mostSpentCategory.amount)})
-                    on {mostSpentCategory.category.toLowerCase()}.
-                  </p>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Fixed vs. Variable Spend</CardTitle>
+              <CardDescription>
+                Essential (Rent, Food &amp; Dining) vs. discretionary categories
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium flex items-center gap-1.5">
+                    <TrendingDown className="h-4 w-4 text-brand-2" />
+                    Fixed Essentials
+                  </span>
+                  <span className="tabular-nums font-semibold">
+                    {formatINR(fixedVariable.fixed)} ({fixedVariable.fixedPct}%)
+                  </span>
                 </div>
+                <Progress value={fixedVariable.fixedPct} indicatorClassName="bg-brand-2" />
               </div>
-            )}
 
-            <div className="insight-item">
-              <div className="insight-icon">📅</div>
-              <div className="insight-text">
-                <h4>Daily Average</h4>
-                <p>
-                  You spend an average of {formatCurrency(summary.avgDailySpending)} per day.
-                </p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium flex items-center gap-1.5">
+                    <TrendingUp className="h-4 w-4 text-amber-500" />
+                    Variable / Discretionary
+                  </span>
+                  <span className="tabular-nums font-semibold">
+                    {formatINR(fixedVariable.variable)} ({fixedVariable.variablePct}%)
+                  </span>
+                </div>
+                <Progress value={fixedVariable.variablePct} indicatorClassName="bg-amber-500" />
               </div>
-            </div>
 
-            <div className="insight-item">
-              <div className="insight-icon">💳</div>
-              <div className="insight-text">
-                <h4>Transaction Volume</h4>
-                <p>
-                  You made {summary.totalTransactions} transactions this month
-                  ({summary.expenseCount} expenses, {summary.incomeCount} income
-                  {summary.investmentCount > 0 ? `, ${summary.investmentCount} investments` : ''}).
-                </p>
-              </div>
-            </div>
-          </div>
+              {viewMode === 'overview' && overview?.highlights.bestSavingsMonth && (
+                <div className="rounded-lg border bg-muted/40 p-3 flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Best Savings Month</span>
+                  <Badge variant="success" className="tabular-nums">
+                    {overview.highlights.bestSavingsMonth.label} ·{' '}
+                    {formatINR(overview.highlights.bestSavingsMonth.savings)}
+                  </Badge>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
-      </div>
-
-      <div className="charts-section">
-        <div className="analytics-card chart-card pie-chart-card">
-          <div className="card-header">
-            <h3>Category Distribution</h3>
-            <span className="badge">All expenses</span>
-          </div>
-          <div className="chart-container tall">
-            {analytics.categoryBreakdown && analytics.categoryBreakdown.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={analytics.categoryBreakdown.map(c => ({ name: c.category, value: categoryAmount(c.amount) }))}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={85}
-                    outerRadius={115}
-                    paddingAngle={3}
-                    dataKey="value"
-                    stroke="none"
-                    cornerRadius={6}
-                    animationBegin={0}
-                    animationDuration={800}
-                    animationEasing="ease-out"
-                  >
-                    {analytics.categoryBreakdown.map((entry) => (
-                      <Cell key={entry.category} fill={getCategoryColor(entry.category)} style={{ outline: 'none' }} />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip content={<CustomPieTooltip />} cursor={{ fill: 'transparent' }} />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="empty-chart">
-                <div className="empty-icon">📊</div>
-                <p>No category data available</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="analytics-card chart-card">
-          <div className="card-header">
-            <h3>Daily Spending Pattern</h3>
-            <span className="badge">Day-by-Day</span>
-          </div>
-          <div className="chart-container tall">
-            {analytics.dailySpending && analytics.dailySpending.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={analytics.dailySpending}
-                  margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-                >
-                  <defs>
-                    <linearGradient id="colorExpense" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ff7a87" stopOpacity={0.2} />
-                      <stop offset="95%" stopColor="#ff7a87" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#2fc98f" stopOpacity={0.2} />
-                      <stop offset="95%" stopColor="#2fc98f" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5EA" />
-                  <XAxis
-                    dataKey="day"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
-                    tickMargin={10}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#8E8E93', fontSize: 12, fontWeight: 500 }}
-                    tickMargin={10}
-                    tickFormatter={formatAxisRupee}
-                  />
-                  <RechartsTooltip content={<CustomAreaTooltip />} cursor={{ stroke: '#C7C7CC', strokeWidth: 1, strokeDasharray: '4 4' }} />
-                  <Area
-                    type="monotone"
-                    dataKey="expense"
-                    stroke="#ff7a87"
-                    strokeWidth={3}
-                    fill="url(#colorExpense)"
-                    activeDot={{ r: 6, fill: '#ff7a87', stroke: '#fff', strokeWidth: 2 }}
-                    animationDuration={1200}
-                    animationEasing="ease-in-out"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="income"
-                    stroke="#2fc98f"
-                    strokeWidth={3}
-                    fill="url(#colorIncome)"
-                    activeDot={{ r: 6, fill: '#2fc98f', stroke: '#fff', strokeWidth: 2 }}
-                    animationDuration={1200}
-                    animationEasing="ease-in-out"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="empty-chart">
-                <div className="empty-icon">📈</div>
-                <p>No daily spending data available</p>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-
+      )}
     </div>
   );
 }

@@ -62,6 +62,43 @@ class EmailParser {
         return new Date(`${dateStr}T${timeStr}+05:30`);
     }
 
+    private buildDateWithIstClock(
+        day: number,
+        monthIndex: number,
+        year: number,
+        hour: number,
+        minute: number,
+        second: number
+    ): Date {
+        const dateStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const timeStr = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
+        return new Date(`${dateStr}T${timeStr}+05:30`);
+    }
+
+    private toPlainText(body: string): string {
+        if (!body || !body.includes('<')) return body || '';
+        return body
+            .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/&amp;/gi, '&')
+            .replace(/&lt;/gi, '<')
+            .replace(/&gt;/gi, '>')
+            .replace(/&quot;/gi, '"')
+            .replace(/&#39;/gi, "'")
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    private to24Hour(hour: number, ampm?: string): number {
+        if (!ampm) return hour;
+        const marker = ampm.toLowerCase();
+        if (marker === 'pm' && hour < 12) return hour + 12;
+        if (marker === 'am' && hour === 12) return 0;
+        return hour;
+    }
+
     // Parse HDFC Bank transaction emails
     // Formats covered:
     // 1) "Rs. 1234.00 has been debited from account xyz to VPA gpay-xxx@okbizaxis on 09-01-26."
@@ -322,13 +359,137 @@ class EmailParser {
         }
     }
 
-    // Main parse function - only HDFC for now
+    // AU Bank credit card alert:
+    // "INR 257.00 were spent on your AU Credit Card xx3150 at UPI/BLINKIT on 30-11-2026 at 01:37:53 pm."
+    parseAU(emailData: EmailData): ParsedTransaction | EmailParseError {
+        try {
+            const { subject, receivedAt } = emailData;
+            const body = this.toPlainText(emailData.body);
+
+            console.log('=== PARSING AU BANK EMAIL ===');
+            console.log('Subject:', subject);
+            console.log('Body preview:', body.substring(0, 300));
+
+            const transaction: ParsedTransaction = {
+                bank: 'AU Bank',
+                amount: null,
+                type: null,
+                accountNumber: null,
+                date: receivedAt,
+                balance: null,
+                description: '',
+                merchant: null,
+                rawBody: emailData.body
+            };
+
+            const spentMatch = body.match(
+                /(?:INR|Rs\.?)\s*([,\d]+(?:\.\d{1,2})?)\s+(?:were|was|has been|have been)\s+spent\b/i
+            );
+            const debitMatch = body.match(
+                /(?:INR|Rs\.?)\s*([,\d]+(?:\.\d{1,2})?)\s+(?:has been\s+|have been\s+|were\s+|was\s+)?(?:debited|deducted|withdrawn)\b/i
+            );
+            const creditMatch = body.match(
+                /(?:INR|Rs\.?)\s*([,\d]+(?:\.\d{1,2})?)\s+(?:has been\s+|have been\s+|were\s+|was\s+)?(?:credited|refunded|reversed)\b/i
+            );
+
+            const candidates: { index: number; amount: string; type: 'DEBIT' | 'CREDIT' }[] = [];
+            if (spentMatch?.index !== undefined) {
+                candidates.push({ index: spentMatch.index, amount: spentMatch[1], type: 'DEBIT' });
+            }
+            if (debitMatch?.index !== undefined) {
+                candidates.push({ index: debitMatch.index, amount: debitMatch[1], type: 'DEBIT' });
+            }
+            if (creditMatch?.index !== undefined) {
+                candidates.push({ index: creditMatch.index, amount: creditMatch[1], type: 'CREDIT' });
+            }
+            candidates.sort((a, b) => a.index - b.index);
+
+            if (candidates.length > 0) {
+                transaction.amount = parseFloat(candidates[0].amount.replace(/,/g, ''));
+                transaction.type = candidates[0].type;
+                console.log('✓ Amount:', transaction.amount, 'Type:', transaction.type);
+            } else {
+                console.log('✗ Amount/type not found');
+            }
+
+            const cardMatch = body.match(/AU Credit Card\s+([xX*]{2,}\d{3,6})/i);
+            if (cardMatch) {
+                transaction.accountNumber = cardMatch[1];
+                console.log('✓ Card:', transaction.accountNumber);
+            }
+
+            // "at UPI/BLINKIT on 30-11-2026 at 01:37:53 pm"
+            const merchantDateMatch = body.match(
+                /\bat\s+(.+?)\s+on\s+(\d{1,2})-(\d{1,2})-(\d{4})(?:\s+at\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm))?/i
+            );
+            if (merchantDateMatch) {
+                const merchant = merchantDateMatch[1].trim().replace(/[.\s]+$/, '');
+                if (merchant && !/^https?:/i.test(merchant)) {
+                    transaction.merchant = merchant;
+                    transaction.description = transaction.type === 'CREDIT'
+                        ? `Refund at ${merchant}`
+                        : `Spent at ${merchant}`;
+                    console.log('✓ Merchant:', transaction.merchant);
+                }
+
+                const day = parseInt(merchantDateMatch[2], 10);
+                const monthIndex = parseInt(merchantDateMatch[3], 10) - 1;
+                const year = parseInt(merchantDateMatch[4], 10);
+                if (day >= 1 && day <= 31 && monthIndex >= 0 && monthIndex <= 11) {
+                    if (merchantDateMatch[5]) {
+                        const hour = this.to24Hour(parseInt(merchantDateMatch[5], 10), merchantDateMatch[8]);
+                        const minute = parseInt(merchantDateMatch[6], 10);
+                        const second = merchantDateMatch[7] ? parseInt(merchantDateMatch[7], 10) : 0;
+                        transaction.date = this.buildDateWithIstClock(day, monthIndex, year, hour, minute, second);
+                    } else {
+                        transaction.date = this.buildDateWithReceivedTime(day, monthIndex, year, receivedAt);
+                    }
+                    console.log('✓ Transaction Date:', transaction.date.toISOString());
+                }
+            }
+
+            if (!transaction.description) {
+                transaction.description = subject || 'AU Bank Credit Card Transaction';
+            }
+
+            if (!transaction.amount || !transaction.type) {
+                const missingFields: string[] = [];
+                if (!transaction.amount) missingFields.push('amount');
+                if (!transaction.type) missingFields.push('type');
+                const errorMsg = `Missing required fields: ${missingFields.join(', ')}. Body preview: ${body.substring(0, 200)}`;
+                console.log('✗ PARSING FAILED -', errorMsg);
+                return {
+                    error: true,
+                    errorMessage: errorMsg,
+                    subject,
+                    bodyPreview: body.substring(0, 500)
+                };
+            }
+
+            console.log('✓ PARSING SUCCESS');
+            return transaction;
+        } catch (error: any) {
+            console.error('Error parsing AU Bank email:', error);
+            return {
+                error: true,
+                errorMessage: `Exception: ${error.message}`,
+                subject: emailData.subject,
+                bodyPreview: emailData.body?.substring(0, 500) || ''
+            };
+        }
+    }
+
+    // Route by sender. HDFC savings alerts and AU credit-card alerts.
     parseEmail(emailData: EmailData): ParsedTransaction | EmailParseError | null {
         const { from } = emailData;
 
         if (!from) return null;
 
         const fromLower = from.toLowerCase();
+
+        if (fromLower.includes('aucreditcard.alerts@aubank.in')) {
+            return this.parseAU(emailData);
+        }
 
         if (fromLower.includes('hdfc')) {
             return this.parseHDFC(emailData);
@@ -393,7 +554,7 @@ class EmailParser {
             desc.includes('guru snacks') ||
             desc.includes('sunita laxman dhanawade') ||
             desc.includes('dhanawade') ||
-            desc.includes('zepto')) {
+            desc.includes('zepto') || desc.includes('blinkit')) {
             return 'Food & Dining';
         }
 
