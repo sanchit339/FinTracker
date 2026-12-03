@@ -60,10 +60,13 @@ router.post('/register', authLimiter, async (req: Request, res: Response) => {
 
         const user = result.rows[0];
 
-        // Generate JWT token
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({ error: 'Server is missing JWT_SECRET' });
+        }
+
         const token = jwt.sign(
             { userId: user.id, username: user.username },
-            process.env.JWT_SECRET || 'fallback_secret',
+            process.env.JWT_SECRET,
             { expiresIn: '7d' }
         );
 
@@ -110,10 +113,13 @@ router.post('/login', authLimiter, async (req: Request, res: Response) => {
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
-        // Generate JWT token
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({ error: 'Server is missing JWT_SECRET' });
+        }
+
         const token = jwt.sign(
             { userId: user.id, username: user.username },
-            process.env.JWT_SECRET || 'fallback_secret',
+            process.env.JWT_SECRET,
             { expiresIn: '7d' }
         );
 
@@ -142,7 +148,11 @@ router.get('/verify', async (req: Request, res: Response) => {
             return res.status(401).json({ error: 'No token provided' });
         }
 
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret') as JwtPayload;
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({ error: 'Server is missing JWT_SECRET' });
+        }
+
+        const decoded = jwt.verify(token, process.env.JWT_SECRET) as JwtPayload;
 
         // Get user info
         const result = await pool.query(

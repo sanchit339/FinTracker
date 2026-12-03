@@ -487,11 +487,15 @@ class EmailParser {
 
         const fromLower = from.toLowerCase();
 
+        if (fromLower.includes('information@mailers.hdfcbank.bank.in')) {
+            return null;
+        }
+
         if (fromLower.includes('aucreditcard.alerts@aubank.in')) {
             return this.parseAU(emailData);
         }
 
-        if (fromLower.includes('hdfc')) {
+        if (fromLower.includes('alerts@hdfcbank.bank.in')) {
             return this.parseHDFC(emailData);
         }
 

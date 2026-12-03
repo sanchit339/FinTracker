@@ -23,10 +23,12 @@ interface ErrorDetail {
 }
 
 const isAuthorizedCronCall = (req: Request): boolean => {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) {
+        return false;
+    }
     const authHeader = req.headers.authorization;
-    const expectedSecret = `Bearer ${process.env.CRON_SECRET}`;
-
-    return Boolean(authHeader && authHeader === expectedSecret);
+    return Boolean(authHeader && authHeader === `Bearer ${secret}`);
 };
 
 // Vercel Cron endpoint for automated Gmail sync

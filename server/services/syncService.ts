@@ -45,6 +45,21 @@ class SyncService {
         }
     }
 
+    private async clearExpiredGmailConnection(userId: number, error: any) {
+        if (!gmailService.isAuthFailure(error)) {
+            return;
+        }
+        try {
+            await pool.query(
+                'UPDATE users SET gmail_email = NULL, gmail_refresh_token = NULL WHERE id = $1',
+                [userId]
+            );
+            console.log(`Cleared expired Gmail token for user ${userId}`);
+        } catch (e) {
+            console.error('Failed to clear expired Gmail token:', e);
+        }
+    }
+
     /**
      * Sync Gmail emails for a user
      * @param {number} userId - User ID
@@ -103,6 +118,7 @@ class SyncService {
         } catch (error: any) {
             console.error('Sync error:', error);
             await this.markSyncFailure(userId, error.message);
+            await this.clearExpiredGmailConnection(userId, error);
             throw error;
         }
     }
@@ -163,6 +179,7 @@ class SyncService {
         } catch (error: any) {
             console.error('Backfill error:', error);
             await this.markSyncFailure(userId, error.message);
+            await this.clearExpiredGmailConnection(userId, error);
             throw error;
         }
     }
@@ -184,9 +201,11 @@ class SyncService {
                 if (!emailData) continue;
 
                 const transaction = emailParser.parseEmail(emailData);
-                if (!transaction || transaction.error) {
-                    // Log parsing error with details
-                    const errorMsg = (transaction as any)?.errorMessage || 'Failed to parse transaction';
+                if (!transaction) {
+                    continue;
+                }
+                if (transaction.error) {
+                    const errorMsg = transaction.errorMessage || 'Failed to parse transaction';
                     await this.logParsingError(userId, emailData, errorMsg);
                     continue;
                 }

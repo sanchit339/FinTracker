@@ -170,8 +170,14 @@ function Settings() {
       setStatusMessage({ type: 'success', text });
       toast.success(text);
     } catch (error: any) {
-      setStatusMessage({ type: 'error', text: error.message });
-      toast.error(error.message);
+      const text = /expired|revoked|invalid_grant|session expired/i.test(error.message)
+        ? 'Gmail access expired. Disconnect Gmail, connect again, then sync again.'
+        : error.message;
+      setStatusMessage({ type: 'error', text });
+      toast.error(text);
+      if (/expired|revoked|invalid_grant|session expired/i.test(error.message)) {
+        setTimeout(checkGmailStatus, 400);
+      }
     } finally {
       setActiveAction(null);
     }
@@ -246,8 +252,14 @@ function Settings() {
       setStatusMessage({ type: 'success', text });
       toast.success(text);
     } catch (error: any) {
-      setStatusMessage({ type: 'error', text: error.message });
-      toast.error(error.message);
+      const text = /expired|revoked|invalid_grant|session expired/i.test(error.message)
+        ? 'Gmail access expired. Disconnect Gmail, connect again, then rerun backfill.'
+        : error.message;
+      setStatusMessage({ type: 'error', text });
+      toast.error(text);
+      if (/expired|revoked|invalid_grant|session expired/i.test(error.message)) {
+        setTimeout(checkGmailStatus, 400);
+      }
     } finally {
       setActiveAction(null);
     }

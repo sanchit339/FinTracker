@@ -21,13 +21,33 @@ class GmailService {
         }
     }
 
+    isAuthFailure(error: any): boolean {
+        const dataError = error?.response?.data?.error;
+        const errorCode = typeof dataError === 'string' ? dataError : dataError?.status || '';
+        const apiMessage =
+            (typeof dataError === 'object' && dataError?.message) ||
+            error?.response?.data?.error_description ||
+            error?.errors?.[0]?.message ||
+            error?.message ||
+            '';
+        const blob = `${errorCode} ${apiMessage}`.toLowerCase();
+        return (
+            blob.includes('invalid_grant') ||
+            blob.includes('expired or revoked') ||
+            blob.includes('invalid credentials') ||
+            blob.includes('login required') ||
+            blob.includes('session expired')
+        );
+    }
+
     /**
      * Turn Google API / OAuth errors into actionable messages for the UI.
      */
     private formatGmailError(error: any, fallback: string): Error {
         const status = error?.response?.status || error?.code;
+        const dataError = error?.response?.data?.error;
         const apiMessage =
-            error?.response?.data?.error?.message ||
+            (typeof dataError === 'object' && dataError?.message) ||
             error?.response?.data?.error_description ||
             error?.errors?.[0]?.message ||
             error?.message ||
@@ -35,15 +55,9 @@ class GmailService {
 
         const lower = String(apiMessage).toLowerCase();
 
-        if (
-            status === 401 ||
-            lower.includes('invalid_grant') ||
-            lower.includes('invalid credentials') ||
-            lower.includes('login required') ||
-            (lower.includes('auth') && lower.includes('error'))
-        ) {
+        if (status === 401 || this.isAuthFailure(error)) {
             return new Error(
-                'Gmail session expired or revoked (invalid_grant). Disconnect Gmail in Settings and connect again.'
+                'Gmail access expired or was revoked. Disconnect Gmail in Settings, connect again, then rerun backfill.'
             );
         }
 
@@ -103,7 +117,9 @@ class GmailService {
     setRefreshToken(refreshToken: string): void {
         this.assertOAuthConfigured();
         this.oauth2Client.setCredentials({
-            refresh_token: refreshToken
+            refresh_token: refreshToken,
+            access_token: undefined,
+            expiry_date: undefined
         });
     }
 
@@ -113,23 +129,33 @@ class GmailService {
         return google.gmail({ version: 'v1', auth: this.oauth2Client });
     }
 
+    private hdfcMarketingExclusion(): string {
+        return '-from:information@mailers.hdfcbank.bank.in';
+    }
+
     private buildHdfcFromQuery(): string {
         const hdfcFilters = gmailConfig.bankEmailFilters?.['HDFC Bank'];
         const fromList = Array.isArray(hdfcFilters?.from) ? hdfcFilters.from.filter(Boolean) : [];
-        const senderClauses = [...fromList.map(sender => `from:${sender}`), 'from:hdfc'];
-        return `(${[...new Set(senderClauses)].join(' OR ')})`;
+        const senderClauses = fromList.map(sender => `from:${sender}`);
+        const fromPart = senderClauses.length > 0
+            ? `(${[...new Set(senderClauses)].join(' OR ')})`
+            : 'from:alerts@hdfcbank.bank.in';
+        return `${fromPart} ${this.hdfcMarketingExclusion()}`;
     }
 
-    // Every configured bank sender, plus the broad HDFC fallback.
+    // Every configured bank sender (HDFC alerts + AU). Never the HDFC marketing mailer.
     private buildTransactionFromQuery(): string {
-        const senderClauses: string[] = ['from:hdfc'];
+        const senderClauses: string[] = [];
         for (const filters of Object.values(gmailConfig.bankEmailFilters || {})) {
             const fromList = Array.isArray(filters?.from) ? filters.from.filter(Boolean) : [];
             for (const sender of fromList) {
                 senderClauses.push(`from:${sender}`);
             }
         }
-        return `(${[...new Set(senderClauses)].join(' OR ')})`;
+        const fromPart = senderClauses.length > 0
+            ? `(${[...new Set(senderClauses)].join(' OR ')})`
+            : 'from:alerts@hdfcbank.bank.in';
+        return `${fromPart} ${this.hdfcMarketingExclusion()}`;
     }
 
     private toGmailAfterDate(sinceDate: Date | string): string {
@@ -228,6 +254,7 @@ class GmailService {
             console.error('Error fetching emails by query:', error?.response?.data || error);
             // Don't double-wrap our own errors
             if (
+                error?.message?.includes('Gmail access expired') ||
                 error?.message?.includes('Gmail session expired') ||
                 error?.message?.includes('Gmail OAuth is not configured') ||
                 error?.message?.includes('Gmail API is not enabled') ||

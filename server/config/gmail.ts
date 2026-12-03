@@ -27,15 +27,14 @@ export const gmailConfig: GmailConfig = {
 
     // Gmail API scopes
     scopes: [
-        'https://www.googleapis.com/auth/gmail.readonly',
-        'https://www.googleapis.com/auth/gmail.modify'
+        'https://www.googleapis.com/auth/gmail.readonly'
     ],
 
     // Email filters for bank transactions
     bankEmailFilters: {
         'HDFC Bank': {
-            from: ['alerts@hdfcbank.net', 'alerts@hdfcbank.bank.in'],
-            subject: [] // Match all subjects from this sender
+            from: ['alerts@hdfcbank.bank.in'],
+            subject: [] // Transaction alerts only; skip information@mailers.hdfcbank.bank.in
         },
         'AU Bank': {
             from: ['aucreditcard.alerts@aubank.in'],
