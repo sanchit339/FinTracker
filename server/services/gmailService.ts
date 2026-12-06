@@ -129,21 +129,16 @@ class GmailService {
         return google.gmail({ version: 'v1', auth: this.oauth2Client });
     }
 
-    private hdfcMarketingExclusion(): string {
-        return '-from:information@mailers.hdfcbank.bank.in';
-    }
-
     private buildHdfcFromQuery(): string {
         const hdfcFilters = gmailConfig.bankEmailFilters?.['HDFC Bank'];
         const fromList = Array.isArray(hdfcFilters?.from) ? hdfcFilters.from.filter(Boolean) : [];
         const senderClauses = fromList.map(sender => `from:${sender}`);
-        const fromPart = senderClauses.length > 0
+        return senderClauses.length > 0
             ? `(${[...new Set(senderClauses)].join(' OR ')})`
             : 'from:alerts@hdfcbank.bank.in';
-        return `${fromPart} ${this.hdfcMarketingExclusion()}`;
     }
 
-    // Every configured bank sender (HDFC alerts + AU). Never the HDFC marketing mailer.
+    // Every configured bank sender (HDFC alerts + AU).
     private buildTransactionFromQuery(): string {
         const senderClauses: string[] = [];
         for (const filters of Object.values(gmailConfig.bankEmailFilters || {})) {
@@ -152,10 +147,9 @@ class GmailService {
                 senderClauses.push(`from:${sender}`);
             }
         }
-        const fromPart = senderClauses.length > 0
+        return senderClauses.length > 0
             ? `(${[...new Set(senderClauses)].join(' OR ')})`
             : 'from:alerts@hdfcbank.bank.in';
-        return `${fromPart} ${this.hdfcMarketingExclusion()}`;
     }
 
     private toGmailAfterDate(sinceDate: Date | string): string {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ColumnDef,
   SortingState,
@@ -169,12 +169,24 @@ function Transactions() {
     }
   };
 
+  const prevFilterValuesRef = useRef({ searchTerm, startDate, endDate, selectedCategory });
+
   useEffect(() => {
-    if (filters.offset !== 0 && (searchTerm || startDate || endDate || selectedCategory !== 'ALL')) {
-      setFilters((prev) => ({ ...prev, offset: 0 }));
-    } else {
-      fetchTransactions();
+    const prev = prevFilterValuesRef.current;
+    const filterChanged =
+      prev.searchTerm !== searchTerm ||
+      prev.startDate !== startDate ||
+      prev.endDate !== endDate ||
+      prev.selectedCategory !== selectedCategory;
+
+    prevFilterValuesRef.current = { searchTerm, startDate, endDate, selectedCategory };
+
+    if (filterChanged && filters.offset !== 0) {
+      setFilters((p) => ({ ...p, offset: 0 }));
+      return;
     }
+
+    fetchTransactions();
   }, [filters, startDate, endDate, searchTerm, selectedCategory]);
 
   const fetchTransactions = async () => {
@@ -388,10 +400,10 @@ function Transactions() {
 
       {/* Filter Toolbar */}
       <Card>
-        <CardContent className="p-4 space-y-3">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+        <CardContent className="p-4 sm:p-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -485,7 +497,7 @@ function Transactions() {
             </div>
 
             {/* Desktop Inline Filters */}
-            <div className="hidden lg:flex items-center gap-2">
+            <div className="hidden lg:flex flex-wrap items-center gap-2">
               <Select value={selectedCategory} onValueChange={setSelectedCategory}>
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="All Categories" />
