@@ -279,8 +279,8 @@ router.post('/sync-all', authenticateToken, async (req: Request, res: Response) 
 });
 
 // Backfill older emails.
-// mode 'salary': HDFC salary/deposit alerts. mode 'all': every configured bank (HDFC + AU).
-// Body: { since?: 'YYYY-MM-DD', until?: 'YYYY-MM-DD', mode?: 'salary' | 'all' }
+// mode 'au': AU Bank alerts only. mode 'hdfc': HDFC Bank alerts only. mode 'salary': HDFC salary/deposit alerts. mode 'all': every configured bank (HDFC + AU).
+// Body: { since?: 'YYYY-MM-DD', until?: 'YYYY-MM-DD', mode?: 'au' | 'hdfc' | 'salary' | 'all' }
 router.post('/sync-backfill', authenticateToken, async (req: Request, res: Response) => {
     try {
         const userId = req.user?.userId;
@@ -289,7 +289,8 @@ router.post('/sync-backfill', authenticateToken, async (req: Request, res: Respo
         }
 
         const { since, until, mode } = req.body || {};
-        const syncMode = mode === 'all' ? 'all' : 'salary';
+        const syncMode =
+            mode === 'all' || mode === 'salary' || mode === 'au' || mode === 'hdfc' ? mode : 'au';
 
         const parseDay = (value: unknown): Date | null => {
             if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {

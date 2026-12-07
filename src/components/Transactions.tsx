@@ -107,15 +107,33 @@ function Transactions() {
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedBank, setSelectedBank] = useState<string>('ALL');
   const [filteredStats, setFilteredStats] = useState<Stats>({ income: 0, expense: 0 });
   const [categories, setCategories] = useState<Category[]>([]);
+  const [banks, setBanks] = useState<string[]>([]);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   useEffect(() => {
     fetchCategories();
+    fetchBanks();
   }, []);
+
+  const fetchBanks = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch('/api/banking/banks', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setBanks(data.banks || []);
+      }
+    } catch (error) {
+      console.error('Error fetching banks:', error);
+    }
+  };
 
   const fetchCategories = async () => {
     try {
@@ -169,7 +187,7 @@ function Transactions() {
     }
   };
 
-  const prevFilterValuesRef = useRef({ searchTerm, startDate, endDate, selectedCategory });
+  const prevFilterValuesRef = useRef({ searchTerm, startDate, endDate, selectedCategory, selectedBank });
 
   useEffect(() => {
     const prev = prevFilterValuesRef.current;
@@ -177,9 +195,10 @@ function Transactions() {
       prev.searchTerm !== searchTerm ||
       prev.startDate !== startDate ||
       prev.endDate !== endDate ||
-      prev.selectedCategory !== selectedCategory;
+      prev.selectedCategory !== selectedCategory ||
+      prev.selectedBank !== selectedBank;
 
-    prevFilterValuesRef.current = { searchTerm, startDate, endDate, selectedCategory };
+    prevFilterValuesRef.current = { searchTerm, startDate, endDate, selectedCategory, selectedBank };
 
     if (filterChanged && filters.offset !== 0) {
       setFilters((p) => ({ ...p, offset: 0 }));
@@ -187,7 +206,7 @@ function Transactions() {
     }
 
     fetchTransactions();
-  }, [filters, startDate, endDate, searchTerm, selectedCategory]);
+  }, [filters, startDate, endDate, searchTerm, selectedCategory, selectedBank]);
 
   const fetchTransactions = async () => {
     try {
@@ -202,6 +221,7 @@ function Transactions() {
       if (filters.type !== 'ALL') params.append('type', filters.type);
       if (searchTerm) params.append('search', searchTerm);
       if (selectedCategory !== 'ALL') params.append('categoryId', selectedCategory);
+      if (selectedBank !== 'ALL') params.append('bank', selectedBank);
 
       if (startDate) {
         const d = new Date(startDate);
@@ -241,6 +261,7 @@ function Transactions() {
     setStartDate('');
     setEndDate('');
     setSelectedCategory('ALL');
+    setSelectedBank('ALL');
     setFilters((prev) => ({ ...prev, type: 'ALL', offset: 0 }));
   };
 
@@ -249,7 +270,8 @@ function Transactions() {
     Boolean(searchTerm) ||
     Boolean(startDate) ||
     Boolean(endDate) ||
-    selectedCategory !== 'ALL';
+    selectedCategory !== 'ALL' ||
+    selectedBank !== 'ALL';
 
   const columns = useMemo<ColumnDef<Transaction>[]>(
     () => [
@@ -444,6 +466,22 @@ function Transactions() {
                   </DrawerHeader>
                   <div className="space-y-4">
                     <div className="space-y-2">
+                      <Label>Bank</Label>
+                      <Select value={selectedBank} onValueChange={setSelectedBank}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="All Banks" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ALL">All Banks</SelectItem>
+                          {banks.map((bank) => (
+                            <SelectItem key={bank} value={bank}>
+                              {bank}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
                       <Label>Category</Label>
                       <Select value={selectedCategory} onValueChange={setSelectedCategory}>
                         <SelectTrigger>
@@ -498,6 +536,20 @@ function Transactions() {
 
             {/* Desktop Inline Filters */}
             <div className="hidden lg:flex flex-wrap items-center gap-2">
+              <Select value={selectedBank} onValueChange={setSelectedBank}>
+                <SelectTrigger className="w-[155px]">
+                  <SelectValue placeholder="All Banks" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All Banks</SelectItem>
+                  {banks.map((bank) => (
+                    <SelectItem key={bank} value={bank}>
+                      {bank}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
               <Select value={selectedCategory} onValueChange={setSelectedCategory}>
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="All Categories" />

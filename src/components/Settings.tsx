@@ -65,10 +65,11 @@ function Settings() {
   );
 
   // Backfill form state (replaces hardcoded May buttons)
-  const [backfillMode, setBackfillMode] = useState<'all' | 'salary'>('all');
+  const [backfillMode, setBackfillMode] = useState<'au' | 'hdfc' | 'all' | 'salary'>('au');
   const [sinceDate, setSinceDate] = useState<string>(() => {
-    const year = new Date().getFullYear();
-    return `${year}-08-15`;
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return toISODate(d);
   });
   const [untilDate, setUntilDate] = useState<string>(() => toISODate(new Date()));
 
@@ -456,6 +457,9 @@ function Settings() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={() => applyPreset(7)}>
+                  Last 7 Days
+                </Button>
                 <Button variant="secondary" size="sm" onClick={() => applyPreset(30)}>
                   Last 30 Days
                 </Button>
@@ -483,12 +487,14 @@ function Settings() {
                   <Label>Scope</Label>
                   <Select
                     value={backfillMode}
-                    onValueChange={(v) => setBackfillMode(v as 'all' | 'salary')}
+                    onValueChange={(v) => setBackfillMode(v as 'au' | 'hdfc' | 'all' | 'salary')}
                   >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="au">AU Bank only</SelectItem>
+                      <SelectItem value="hdfc">HDFC Bank only</SelectItem>
                       <SelectItem value="all">All Banks (HDFC + AU)</SelectItem>
                       <SelectItem value="salary">Salary / Deposit Credits (HDFC)</SelectItem>
                     </SelectContent>

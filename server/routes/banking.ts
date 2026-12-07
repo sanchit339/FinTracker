@@ -18,7 +18,8 @@ router.get('/transactions/recent', async (req: Request, res: Response) => {
             endDate,
             type,  // DEBIT or CREDIT
             search, // Search term
-            categoryId // Explicit category filter
+            categoryId, // Explicit category filter
+            bank // Explicit bank_name filter
         } = req.query;
 
         let whereClause = `WHERE t.user_id = $1`;
@@ -57,6 +58,13 @@ router.get('/transactions/recent', async (req: Request, res: Response) => {
             paramCount++;
             whereClause += ` AND t.category_id = $${paramCount}`;
             params.push(categoryId);
+        }
+
+        // Add explicit bank filter
+        if (bank && typeof bank === 'string' && bank !== 'ALL') {
+            paramCount++;
+            whereClause += ` AND a.bank_name = $${paramCount}`;
+            params.push(bank);
         }
 
         const baseJoins = `
@@ -168,6 +176,28 @@ router.post('/accounts/link', async (req: Request, res: Response) => {
     } catch (error) {
         console.error('Link account error:', error);
         res.status(500).json({ error: 'Failed to link account' });
+    }
+});
+
+// Get available banks for the user
+router.get('/banks', async (req: Request, res: Response) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+
+        const result = await pool.query(
+            `SELECT DISTINCT bank_name
+             FROM accounts
+             WHERE user_id = $1 AND bank_name IS NOT NULL AND bank_name <> ''
+             ORDER BY bank_name ASC`,
+            [userId]
+        );
+        res.json({ banks: result.rows.map((r: { bank_name: string }) => r.bank_name) });
+    } catch (error) {
+        console.error('Fetch banks error:', error);
+        res.status(500).json({ error: 'Failed to fetch banks' });
     }
 });
 

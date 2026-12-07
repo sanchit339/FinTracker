@@ -171,7 +171,7 @@ const dailyChartConfig: ChartConfig = {
 };
 
 function Analytics() {
-  const [viewMode, setViewMode] = useState<ViewMode>('overview');
+  const [viewMode, setViewMode] = useState<ViewMode>('month');
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -260,8 +260,8 @@ function Analytics() {
         <div className="flex flex-wrap items-center gap-2.5">
           <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as ViewMode)}>
             <TabsList>
-              <TabsTrigger value="overview">All Months</TabsTrigger>
               <TabsTrigger value="month">Monthly</TabsTrigger>
+              <TabsTrigger value="overview">All Months</TabsTrigger>
             </TabsList>
           </Tabs>
 

@@ -20,7 +20,7 @@ Open http://localhost:5173, create an account, then connect Gmail in Settings.
 ## What it syncs
 
 - HDFC: `alerts@hdfcbank.bank.in` only
-- AU Bank: `aucreditcard.alerts@aubank.in`
+- AU Bank: `aucreditcard.alerts@aubank.in`, `creditcards.alerts@aubank.in`
 
 Use **Settings → Sync & Backfill** to import from a date (default 15 Aug).
 

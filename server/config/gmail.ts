@@ -37,7 +37,7 @@ export const gmailConfig: GmailConfig = {
             subject: [] // Transaction alerts only
         },
         'AU Bank': {
-            from: ['aucreditcard.alerts@aubank.in'],
+            from: ['aucreditcard.alerts@aubank.in', 'creditcards.alerts@aubank.in'],
             subject: [] // Match all subjects from this sender
         }
     },

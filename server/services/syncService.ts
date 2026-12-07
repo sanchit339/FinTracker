@@ -126,6 +126,8 @@ class SyncService {
     /**
      * Backfill older emails from a given date (optional until date for a single month).
      * - mode 'salary': deposit/NEFT/TATA/credit style alerts (HDFC)
+     * - mode 'au': AU Bank alerts only
+     * - mode 'hdfc': HDFC Bank alerts only
      * - mode 'all': every configured bank sender (HDFC + AU)
      *
      * Does not wipe existing transactions. Skips emails already stored by email_id.
@@ -134,12 +136,12 @@ class SyncService {
         userId: number,
         sinceDate: Date,
         options: {
-            mode?: 'salary' | 'all';
+            mode?: 'salary' | 'all' | 'au' | 'hdfc';
             maxResults?: number;
             untilDate?: Date | null;
         } = {}
     ) {
-        const mode = options.mode || 'salary';
+        const mode = options.mode || 'au';
         const maxResults = options.maxResults || (mode === 'salary' ? 300 : 500);
         const untilDate = options.untilDate || null;
 
@@ -154,7 +156,13 @@ class SyncService {
             const emails =
                 mode === 'salary'
                     ? await gmailService.fetchSalaryDepositEmails(sinceDate, maxResults, untilDate)
-                    : await gmailService.fetchEmailsSince(userId, sinceDate, maxResults, untilDate, 'configured');
+                    : await gmailService.fetchEmailsSince(
+                        userId,
+                        sinceDate,
+                        maxResults,
+                        untilDate,
+                        mode === 'au' ? 'au' : mode === 'hdfc' ? 'hdfc' : 'configured'
+                    );
 
             console.log(`📧 Backfill found ${emails.length} emails`);
 

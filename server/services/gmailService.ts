@@ -138,6 +138,15 @@ class GmailService {
             : 'from:alerts@hdfcbank.bank.in';
     }
 
+    private buildAuFromQuery(): string {
+        const auFilters = gmailConfig.bankEmailFilters?.['AU Bank'];
+        const fromList = Array.isArray(auFilters?.from) ? auFilters.from.filter(Boolean) : [];
+        const senderClauses = fromList.map(sender => `from:${sender}`);
+        return senderClauses.length > 0
+            ? `(${[...new Set(senderClauses)].join(' OR ')})`
+            : 'from:creditcards.alerts@aubank.in';
+    }
+
     // Every configured bank sender (HDFC alerts + AU).
     private buildTransactionFromQuery(): string {
         const senderClauses: string[] = [];
@@ -263,17 +272,19 @@ class GmailService {
     }
 
     // Fetch emails since a specific date (optional until date for month windows).
-    // scope 'configured' is every bank in gmailConfig. scope 'hdfc' is HDFC senders only.
+    // scope 'configured' is every bank in gmailConfig. scope 'hdfc' or 'au' targets a single bank.
     async fetchEmailsSince(
         userId: number,
         sinceDate: Date | string,
         maxResults: number = 500,
         untilDate?: Date | string | null,
-        scope: 'configured' | 'hdfc' = 'configured'
+        scope: 'configured' | 'hdfc' | 'au' = 'configured'
     ): Promise<any[]> {
         const fromQuery = scope === 'hdfc'
             ? this.buildHdfcFromQuery()
-            : this.buildTransactionFromQuery();
+            : scope === 'au'
+                ? this.buildAuFromQuery()
+                : this.buildTransactionFromQuery();
         // Keep subject open because bank templates/subjects vary.
         const query = `${fromQuery} ${this.buildDateRangeQuery(sinceDate, untilDate)}`;
         return this.fetchEmailsByQuery(query, maxResults);
