@@ -130,8 +130,3 @@ INSERT INTO categories (user_id, name, color, icon, is_system) VALUES
 (NULL, 'Investments', '#6366F1', '📈', TRUE),
 (NULL, 'Uncategorized', '#6B7280', '❓', TRUE)
 ON CONFLICT DO NOTHING;
-
--- Insert demo user with password 'demo1234'
-INSERT INTO users (username, email, password_hash)
-VALUES ('demo', 'demo@portfoliio.com', '$2b$10$YKwu8N.EYk2nIx2uZqL0OeBsz0k0lHt3t.y6nCNqK6QXqOwZm4K1S')
-ON CONFLICT (username) DO NOTHING;

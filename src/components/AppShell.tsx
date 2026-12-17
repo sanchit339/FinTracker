@@ -47,7 +47,6 @@ export function AppShell({ onLogout, children }: AppShellProps) {
   ];
 
   const currentPage = navItems.find((item) => item.path === location.pathname)?.label || 'FinTrack';
-  const mobilePrimaryItems = navItems.slice(0, 4);
 
   const renderNav = (compact: boolean, onNavigate?: () => void) =>
     navItems.map((item) => {
@@ -56,6 +55,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
         <Link
           key={item.path}
           to={item.path}
+          aria-current={active ? 'page' : undefined}
           title={compact ? item.label : undefined}
           onClick={onNavigate}
           className={cn(
@@ -194,20 +194,24 @@ export function AppShell({ onLogout, children }: AppShellProps) {
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 pb-safe backdrop-blur-md dark:border-border dark:bg-card/95 lg:hidden"
       >
-        <div className="grid h-14 grid-cols-4">
-          {mobilePrimaryItems.map((item) => {
+        <div
+          className="grid h-14"
+          style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+        >
+          {navItems.map((item) => {
             const active = location.pathname === item.path;
             return (
               <Link
                 key={item.path}
                 to={item.path}
+                aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'flex flex-col items-center justify-center gap-1 text-[11px] font-medium',
+                  'flex min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-medium sm:text-[11px]',
                   active ? 'text-brand dark:text-brand-7' : 'text-zinc-400'
                 )}
               >
                 <item.icon className="h-4 w-4" />
-                <span className="max-w-[72px] truncate">{item.label}</span>
+                <span className="max-w-full truncate">{item.label}</span>
               </Link>
             );
           })}

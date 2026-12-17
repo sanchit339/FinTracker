@@ -316,22 +316,22 @@ function Settings() {
 
       <Tabs defaultValue="gmail" className="space-y-4">
         <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
-          <TabsTrigger value="gmail">Gmail</TabsTrigger>
-          <TabsTrigger value="backfill">Sync &amp; Backfill</TabsTrigger>
-          <TabsTrigger value="danger">Danger Zone</TabsTrigger>
+          <TabsTrigger value="gmail" className="px-1.5 text-xs sm:px-3 sm:text-sm">Gmail</TabsTrigger>
+          <TabsTrigger value="backfill" className="px-1.5 text-xs sm:px-3 sm:text-sm">Sync &amp; Backfill</TabsTrigger>
+          <TabsTrigger value="danger" className="px-1.5 text-xs sm:px-3 sm:text-sm">Danger Zone</TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Gmail Integration */}
         <TabsContent value="gmail" className="space-y-4">
           <Card>
-            <CardHeader className="flex flex-row items-start justify-between space-y-0">
-              <div>
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div className="min-w-0">
                 <CardTitle className="text-base">Gmail Connection</CardTitle>
                 <CardDescription>
                   Read-only access to bank transaction alert senders
                 </CardDescription>
               </div>
-              <Badge variant={gmailStatus.connected ? 'success' : 'secondary'}>
+              <Badge variant={gmailStatus.connected ? 'success' : 'secondary'} className="shrink-0 whitespace-nowrap">
                 {gmailStatus.connected ? 'Connected' : 'Not Connected'}
               </Badge>
             </CardHeader>

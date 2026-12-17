@@ -26,7 +26,7 @@ Value: https://your-app-name.vercel.app
 
 **Secret 2: `CRON_SECRET`**
 ```
-Value: sEiscI2M1kuuderUfhQe3f0yBpjRiorc9CqJ2/OO5xM=
+Value: <output of: openssl rand -base64 32>
 ```
 (The same secret you used in Vercel environment variables)
 
