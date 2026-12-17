@@ -77,6 +77,8 @@ Use **Settings → Sync & Backfill** to import older mail from a date range.
 
 `docker-compose up` starts Postgres (with the schema applied), the API and the UI. Set `DB_HOST=postgres` in `.env` when the API runs inside Compose.
 
+To use Insights, also apply `server/db/add_insights_tables.sql` to the Compose database.
+
 ## Scripts
 
 | Command                | What it does                                  |
