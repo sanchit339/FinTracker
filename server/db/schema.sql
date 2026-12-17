@@ -127,6 +127,6 @@ INSERT INTO categories (user_id, name, color, icon, is_system) VALUES
 (NULL, 'Healthcare', '#10B981', '⚕️', TRUE),
 (NULL, 'Salary', '#22C55E', '💰', TRUE),
 (NULL, 'Other Income', '#14B8A6', '💵', TRUE),
-(NULL, 'Investments', '#6366F1', '📈', TRUE),
+(NULL, 'Investment', '#6366F1', '📈', TRUE),
 (NULL, 'Uncategorized', '#6B7280', '❓', TRUE)
 ON CONFLICT DO NOTHING;
