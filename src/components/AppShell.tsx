@@ -59,10 +59,10 @@ export function AppShell({ onLogout, children }: AppShellProps) {
           title={compact ? item.label : undefined}
           onClick={onNavigate}
           className={cn(
-            'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
+            'flex items-center gap-2.5 rounded-full px-3 py-2 text-sm font-medium transition-colors',
             active
-              ? 'bg-brand text-white'
-              : 'text-zinc-500 hover:bg-brand-7/25 hover:text-brand dark:hover:bg-brand/20 dark:hover:text-brand-7',
+              ? 'bg-foreground text-background'
+              : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
             compact && 'justify-center px-2'
           )}
         >
@@ -73,25 +73,25 @@ export function AppShell({ onLogout, children }: AppShellProps) {
     });
 
   return (
-    <div className="flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-background dark:text-foreground">
+    <div className="flex min-h-screen bg-background text-foreground">
       <aside
         className={cn(
-          'hidden lg:flex flex-col shrink-0 sticky top-0 h-screen border-r border-zinc-200 bg-white dark:border-border dark:bg-card transition-[width] duration-200',
+          'hidden lg:flex flex-col shrink-0 sticky top-0 h-screen border-r border-border bg-background transition-[width] duration-200',
           collapsed ? 'w-[72px]' : 'w-[220px]'
         )}
       >
         <div className={cn('flex items-center gap-2 px-4 py-5', collapsed && 'justify-center px-2')}>
           <Link to="/" className="flex min-w-0 items-center gap-2 font-semibold">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-white">
               <Wallet className="h-4 w-4" />
             </span>
-            {!collapsed && <span className="truncate text-sm">FinTrack</span>}
+            {!collapsed && <span className="truncate font-display text-base font-bold">FinTrack</span>}
           </Link>
           {!collapsed && (
             <button
               type="button"
               onClick={() => setCollapsed(true)}
-              className="ml-auto p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              className="ml-auto p-1 text-muted-foreground hover:text-foreground"
               aria-label="Collapse sidebar"
             >
               <PanelLeft className="h-4 w-4" />
@@ -104,7 +104,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
             <button
               type="button"
               onClick={() => setCollapsed(false)}
-              className="mb-2 flex w-full items-center justify-center rounded-lg py-2 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800"
+              className="mb-2 flex w-full items-center justify-center rounded-full py-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
               aria-label="Expand sidebar"
             >
               <PanelLeft className="h-4 w-4" />
@@ -113,12 +113,12 @@ export function AppShell({ onLogout, children }: AppShellProps) {
           {renderNav(collapsed)}
         </nav>
 
-        <div className={cn('border-t border-zinc-200 p-3 space-y-1 dark:border-border', collapsed && 'px-2')}>
+        <div className={cn('border-t border-border p-3 space-y-1', collapsed && 'px-2')}>
           <Button
             variant="ghost"
             onClick={toggleTheme}
             className={cn(
-              'w-full justify-start gap-2.5 text-zinc-500 hover:text-zinc-900',
+              'w-full justify-start gap-2.5 text-muted-foreground hover:bg-secondary hover:text-foreground',
               collapsed && 'justify-center px-2'
             )}
           >
@@ -129,7 +129,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
             variant="ghost"
             onClick={onLogout}
             className={cn(
-              'w-full justify-start gap-2.5 text-zinc-500 hover:text-rose-600',
+              'w-full justify-start gap-2.5 text-muted-foreground hover:bg-secondary hover:text-rose-600',
               collapsed && 'justify-center px-2'
             )}
           >
@@ -140,7 +140,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-zinc-200 bg-white px-4 dark:border-border dark:bg-card lg:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between bg-background/85 px-3 backdrop-blur-md lg:hidden">
           <div className="flex items-center gap-2">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
@@ -151,7 +151,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
               <SheetContent side="left" className="flex w-[280px] flex-col p-0">
                 <SheetHeader className="border-b px-4 py-5 text-left">
                   <SheetTitle className="flex items-center gap-2">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-white">
                       <Wallet className="h-4 w-4" />
                     </span>
                     FinTrack
@@ -174,10 +174,10 @@ export function AppShell({ onLogout, children }: AppShellProps) {
               </SheetContent>
             </Sheet>
             <Link to="/" className="flex items-center gap-2 font-semibold">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-white">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand text-white">
                 <Wallet className="h-3.5 w-3.5" />
               </span>
-              <span className="text-sm">{currentPage}</span>
+              <span className="font-display text-base font-bold">FinTrack</span>
             </Link>
           </div>
           <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
@@ -185,17 +185,17 @@ export function AppShell({ onLogout, children }: AppShellProps) {
           </Button>
         </header>
 
-        <main className="min-w-0 flex-1 overflow-y-auto pb-20 lg:pb-8">
-          <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 lg:px-8 lg:py-7">{children}</div>
+        <main className="min-w-0 flex-1 overflow-y-auto pb-28 lg:pb-10">
+          <div className="mx-auto w-full max-w-6xl px-4 py-3 sm:px-6 lg:px-10 lg:py-9">{children}</div>
         </main>
       </div>
 
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 pb-safe backdrop-blur-md dark:border-border dark:bg-card/95 lg:hidden"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-safe lg:hidden"
       >
         <div
-          className="grid h-14"
+          className="pointer-events-auto mx-auto mb-2 grid h-16 max-w-md gap-1 rounded-full border border-border bg-card/90 p-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl dark:shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
           style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
         >
           {navItems.map((item) => {
@@ -206,12 +206,19 @@ export function AppShell({ onLogout, children }: AppShellProps) {
                 to={item.path}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'flex min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-medium sm:text-[11px]',
-                  active ? 'text-brand dark:text-brand-7' : 'text-zinc-400'
+                  'flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-0.5 text-[10.5px] font-semibold transition-colors',
+                  active ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'
                 )}
               >
                 <item.icon className="h-4 w-4" />
-                <span className="max-w-full truncate">{item.label}</span>
+                <span
+                  className={cn(
+                    'max-w-full truncate',
+                    navItems.length > 4 && 'text-[9px] min-[400px]:text-[10.5px]'
+                  )}
+                >
+                  {item.label}
+                </span>
               </Link>
             );
           })}

@@ -20,62 +20,72 @@
     #53cb80 83.33%,
     #7ecf94 100%
   );
-  --background: oklch(0.99 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: #03b65c;
+  /* Calm, money-first neutrals: warm paper page, white widgets, ink actions.
+     Green stays FinTrack's own accent and marks money coming in. */
+  --background: #f4f4f1;
+  --foreground: #121316;
+  --card: #ffffff;
+  --card-foreground: #121316;
+  --popover: #ffffff;
+  --popover-foreground: #121316;
+  --primary: #121316;
   --primary-foreground: #ffffff;
-  --secondary: oklch(0.965 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.965 0 0);
-  --muted-foreground: oklch(0.52 0 0);
-  --accent: #e8f8ee;
-  --accent-foreground: #00a44e;
+  --secondary: #ecece8;
+  --secondary-foreground: #121316;
+  --muted: #efefeb;
+  --muted-foreground: #6b6d72;
+  --accent: #ecece8;
+  --accent-foreground: #121316;
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.915 0 0);
-  --input: oklch(0.915 0 0);
-  --ring: #03b65c;
+  --border: #e4e4df;
+  --input: #dcdcd6;
+  --ring: #121316;
+  --income: #00a44e;
+  --expense: #121316;
   --chart-1: #00a44e;
-  --chart-2: oklch(0.58 0.20 25);
-  --chart-3: #00a44e;
-  --chart-4: #53cb80;
-  --chart-5: #7ecf94;
-  --radius: 0.625rem;
+  --chart-2: #f06548;
+  --chart-3: #4f6bed;
+  --chart-4: #e8a43a;
+  --chart-5: #9a6bd8;
+  --radius: 1rem;
 }
 
 .dark {
-  --background: oklch(0.13 0.005 260);
-  --foreground: oklch(0.98 0 0);
-  --card: oklch(0.165 0.005 260);
-  --card-foreground: oklch(0.98 0 0);
-  --popover: oklch(0.165 0.005 260);
-  --popover-foreground: oklch(0.98 0 0);
-  --primary: #53cb80;
-  --primary-foreground: #052e16;
-  --secondary: oklch(0.22 0.005 260);
-  --secondary-foreground: oklch(0.98 0 0);
-  --muted: oklch(0.22 0.005 260);
-  --muted-foreground: oklch(0.68 0 0);
-  --accent: oklch(0.22 0.03 150);
-  --accent-foreground: #7ecf94;
-  --destructive: oklch(0.55 0.21 25);
+  /* Deep navy-black canvas with lifted slate widgets. */
+  --background: #0b0d12;
+  --foreground: #f3f4f6;
+  --card: #14171f;
+  --card-foreground: #f3f4f6;
+  --popover: #181b24;
+  --popover-foreground: #f3f4f6;
+  --primary: #f3f4f6;
+  --primary-foreground: #0b0d12;
+  --secondary: #1d212b;
+  --secondary-foreground: #f3f4f6;
+  --muted: #1b1f28;
+  --muted-foreground: #8b90a0;
+  --accent: #1f2430;
+  --accent-foreground: #f3f4f6;
+  --destructive: oklch(0.62 0.2 25);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.26 0.005 260);
-  --input: oklch(0.26 0.005 260);
-  --ring: #7ecf94;
-  --chart-1: #53cb80;
-  --chart-2: oklch(0.64 0.20 25);
-  --chart-3: oklch(0.65 0.20 264);
-  --chart-4: oklch(0.75 0.16 70);
-  --chart-5: oklch(0.70 0.18 305);
+  --border: #222632;
+  --input: #2a2f3c;
+  --ring: #c7cad3;
+  --income: #4fd18b;
+  --expense: #f3f4f6;
+  --chart-1: #4fd18b;
+  --chart-2: #ff7a5c;
+  --chart-3: #7b93ff;
+  --chart-4: #f2b552;
+  --chart-5: #b48cf0;
 }
 
 @theme inline {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Manrope", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --color-income: var(--income);
+  --color-expense: var(--expense);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -111,6 +121,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
 }
 
 @layer base {
@@ -126,6 +137,37 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
+}
+
+h1,
+h2,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* Large money figures: display face, tight tracking, lining tabular digits. */
+.money {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+}
+
+/* A widget: soft card with generous radius, hairline border, no heavy shadow. */
+.widget {
+  border-radius: var(--radius-2xl);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
 }
 
 .tabular-nums {

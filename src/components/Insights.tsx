@@ -179,7 +179,7 @@ function Insights() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Spending Insights</h1>
+          <h1 className="text-2xl font-extrabold sm:text-3xl">Spending Insights</h1>
           <p className="text-sm text-muted-foreground">
             Detected spending patterns and transaction clusters
             {status?.latestRun?.trigger_source ? ` · Trigger: ${status.latestRun.trigger_source}` : ''}
@@ -239,7 +239,7 @@ function Insights() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs text-muted-foreground">Net Savings</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
                   {formatINR(snapshot.summary.netSavings)}
                 </div>
               </CardContent>
@@ -247,7 +247,7 @@ function Insights() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs text-muted-foreground">Total Expenses</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
                   {formatINR(snapshot.summary.totalExpenses)}
                 </div>
               </CardContent>
@@ -255,7 +255,7 @@ function Insights() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs text-muted-foreground">Avg Daily Spend</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
                   {formatINR(snapshot.summary.avgDailySpend)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">

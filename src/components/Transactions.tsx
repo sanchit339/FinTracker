@@ -8,9 +8,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
-  ArrowDownLeft,
   ArrowUpDown,
-  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Filter,
@@ -20,7 +18,6 @@ import {
 import { toast } from 'sonner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -54,6 +51,8 @@ import {
   DrawerTrigger,
 } from '@/components/ui/drawer';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Amount } from '@/components/ui/amount';
+import { MerchantAvatar } from '@/components/ui/merchant-avatar';
 import { formatINR, formatISTDateTime, formatShortDate } from '@/lib/format';
 
 interface Category {
@@ -298,11 +297,14 @@ function Transactions() {
         accessorKey: 'description',
         header: 'Description',
         cell: ({ row }) => (
-          <div className="max-w-[320px]">
-            <div className="truncate font-medium text-sm">{row.original.description}</div>
-            <div className="text-xs text-muted-foreground">
-              {row.original.bank_name}
-              {row.original.account_number_masked ? ` · ${row.original.account_number_masked}` : ''}
+          <div className="flex max-w-[360px] items-center gap-3">
+            <MerchantAvatar name={row.original.description} size="sm" />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold">{row.original.description}</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {row.original.bank_name}
+                {row.original.account_number_masked ? ` · ${row.original.account_number_masked}` : ''}
+              </div>
             </div>
           </div>
         ),
@@ -348,12 +350,12 @@ function Transactions() {
         cell: ({ row }) => {
           const isCredit = row.original.type === 'CREDIT';
           return (
-            <div
-              className={`text-right font-semibold tabular-nums whitespace-nowrap ${
-                isCredit ? 'text-brand-3 dark:text-brand-6' : 'text-foreground'
-              }`}
-            >
-              {formatINR(row.original.amount, { showSign: isCredit })}
+            <div className="text-right">
+              <Amount
+                value={row.original.amount}
+                showSign={isCredit}
+                className={`text-[15px] ${isCredit ? 'text-income' : 'text-foreground'}`}
+              />
             </div>
           );
         },
@@ -395,29 +397,18 @@ function Transactions() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Transactions</h1>
-          <p className="text-sm text-muted-foreground">
-            Search, filter, and categorize synced bank &amp; card entries
-          </p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-extrabold sm:text-3xl">Transactions</h1>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Every synced bank and card entry, newest first
+        </p>
+      </div>
 
-        {/* Summary Strip */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="success" className="px-2.5 py-1 text-xs tabular-nums">
-            In: {formatINR(filteredStats.income, { compact: true })}
-          </Badge>
-          <Badge variant="secondary" className="px-2.5 py-1 text-xs tabular-nums">
-            Out: {formatINR(filteredStats.expense, { compact: true })}
-          </Badge>
-          <Badge
-            variant={netFiltered >= 0 ? 'info' : 'destructive'}
-            className="px-2.5 py-1 text-xs tabular-nums"
-          >
-            Net: {formatINR(netFiltered, { showSign: true, compact: true })}
-          </Badge>
-        </div>
+      {/* Summary: what the current filters add up to */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <SummaryTile label="Money in" value={filteredStats.income} tone="in" />
+        <SummaryTile label="Spent" value={filteredStats.expense} tone="out" />
+        <SummaryTile label="Net" value={netFiltered} tone={netFiltered >= 0 ? 'in' : 'out'} signed />
       </div>
 
       {/* Filter Toolbar */}
@@ -659,10 +650,10 @@ function Transactions() {
         ) : (
           groupedMobile.map((group) => (
             <div key={group.dateLabel} className="space-y-2">
-              <div className="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {group.dateLabel}
               </div>
-              <Card className="divide-y overflow-hidden">
+              <Card className="overflow-hidden p-1.5">
                 {group.items.map((tx) => {
                   const isCredit = tx.type === 'CREDIT';
                   return (
@@ -670,41 +661,22 @@ function Transactions() {
                       key={tx.id}
                       type="button"
                       onClick={() => setSelectedTx(tx)}
-                      className="w-full flex items-center justify-between gap-3 p-4 text-left hover:bg-muted/40 transition-colors cursor-pointer"
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-secondary/60"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                            isCredit
-                              ? 'bg-brand-7/25 text-brand dark:text-brand-6'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {isCredit ? (
-                            <ArrowDownLeft className="h-4 w-4" />
-                          ) : (
-                            <ArrowUpRight className="h-4 w-4" />
-                          )}
-                        </div>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <MerchantAvatar name={tx.description} />
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-medium">{tx.description}</div>
-                          <div className="mt-1 flex items-center gap-1.5">
-                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
-                              {tx.category_name || 'Uncategorized'}
-                            </Badge>
-                            <span className="text-[11px] text-muted-foreground">{tx.bank_name}</span>
+                          <div className="truncate text-sm font-semibold">{tx.description}</div>
+                          <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {tx.category_name || 'Uncategorized'} · {tx.bank_name}
                           </div>
                         </div>
                       </div>
-                      <span
-                        className={`shrink-0 text-sm font-semibold tabular-nums ${
-                          isCredit
-                            ? 'text-brand-3 dark:text-brand-6'
-                            : 'text-foreground'
-                        }`}
-                      >
-                        {formatINR(tx.amount, { showSign: isCredit })}
-                      </span>
+                      <Amount
+                        value={tx.amount}
+                        showSign={isCredit}
+                        className={`shrink-0 text-[15px] ${isCredit ? 'text-income' : 'text-foreground'}`}
+                      />
                     </button>
                   );
                 })}
@@ -759,16 +731,18 @@ function Transactions() {
               </SheetHeader>
 
               <div className="mt-6 space-y-5">
-                <div className="rounded-xl border bg-muted/40 p-4">
-                  <div className="text-xs text-muted-foreground">Amount</div>
+                <div className="flex flex-col items-center rounded-3xl bg-secondary/70 px-4 py-6 text-center">
+                  <MerchantAvatar name={selectedTx.description} size="lg" />
+                  <div className="mt-3 line-clamp-2 text-sm font-semibold">{selectedTx.description}</div>
                   <div
-                    className={`mt-1 text-2xl font-bold tabular-nums ${
-                      selectedTx.type === 'CREDIT'
-                        ? 'text-brand-3 dark:text-brand-6'
-                        : 'text-foreground'
+                    className={`mt-2 text-4xl ${
+                      selectedTx.type === 'CREDIT' ? 'text-income' : 'text-foreground'
                     }`}
                   >
-                    {formatINR(selectedTx.amount, { showSign: selectedTx.type === 'CREDIT' })}
+                    <Amount value={selectedTx.amount} showSign={selectedTx.type === 'CREDIT'} />
+                  </div>
+                  <div className="mt-2 text-xs text-muted-foreground">
+                    {selectedTx.type === 'CREDIT' ? 'Received' : 'Paid'} · {selectedTx.bank_name}
                   </div>
                 </div>
 
@@ -820,6 +794,30 @@ function Transactions() {
           )}
         </SheetContent>
       </Sheet>
+    </div>
+  );
+}
+
+function SummaryTile({
+  label,
+  value,
+  tone,
+  signed,
+}: {
+  label: string;
+  value: number;
+  tone: 'in' | 'out';
+  signed?: boolean;
+}) {
+  return (
+    <div className="widget min-w-0 p-3 sm:p-4">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+        <span className={`h-1.5 w-1.5 rounded-full ${tone === 'in' ? 'bg-income' : 'bg-chart-2'}`} />
+        {label}
+      </div>
+      <div className="mt-1 truncate font-display text-base font-bold tabular-nums sm:text-xl">
+        {formatINR(value, { compact: true, showSign: signed })}
+      </div>
     </div>
   );
 }

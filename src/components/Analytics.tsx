@@ -148,26 +148,31 @@ interface OverviewData {
   };
 }
 
+// Theme-aware series colours (see --chart-* in index.css).
+const INCOME = 'var(--chart-1)';
+const EXPENSE = 'var(--chart-2)';
+const INVESTED = 'var(--chart-3)';
+
 const CHART_PALETTE = [
-  '#03b65c',
-  '#f43f5e',
-  '#008d41',
-  '#f59e0b',
-  '#00a44e',
-  '#03b65c',
-  '#1fc36d',
-  '#53cb80',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--chart-5)',
+  'var(--chart-1)',
+  '#5bb8c9',
+  '#c97a9e',
+  '#8a8f9c',
 ];
 
 const cashFlowChartConfig: ChartConfig = {
-  income: { label: 'Income', color: '#03b65c' },
-  expenses: { label: 'Expenses', color: '#f43f5e' },
-  invested: { label: 'Invested', color: '#008d41' },
+  income: { label: 'Income', color: INCOME },
+  expenses: { label: 'Expenses', color: EXPENSE },
+  invested: { label: 'Invested', color: INVESTED },
 };
 
 const dailyChartConfig: ChartConfig = {
-  income: { label: 'Income', color: '#03b65c' },
-  expense: { label: 'Expenses', color: '#f43f5e' },
+  income: { label: 'Income', color: INCOME },
+  expense: { label: 'Expenses', color: EXPENSE },
 };
 
 function Analytics() {
@@ -251,7 +256,7 @@ function Analytics() {
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Analytics</h1>
+          <h1 className="text-2xl font-extrabold sm:text-3xl">Analytics</h1>
           <p className="text-sm text-muted-foreground">
             Income, spending, investments, and category distribution
           </p>
@@ -312,7 +317,7 @@ function Analytics() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Total Income</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold text-brand-3 dark:text-brand-6 tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-income tabular-nums">
                   {formatINR(overview.summary.totalIncome)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -323,7 +328,7 @@ function Analytics() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Total Expenses</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
                   {formatINR(overview.summary.totalExpenses)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -335,9 +340,9 @@ function Analytics() {
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Net Savings</div>
                 <div
-                  className={`mt-1.5 text-xl sm:text-2xl font-bold tabular-nums ${
+                  className={`mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums ${
                     overview.summary.totalSavings >= 0
-                      ? 'text-brand-3 dark:text-brand-6'
+                      ? 'text-income'
                       : 'text-rose-600 dark:text-rose-400'
                   }`}
                 >
@@ -351,7 +356,7 @@ function Analytics() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Total Invested</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold text-brand-2 dark:text-brand-6 tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-chart-3 tabular-nums">
                   {formatINR(overview.summary.totalInvested)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -392,24 +397,24 @@ function Analytics() {
                     <Area
                       type="monotone"
                       dataKey="income"
-                      stroke="#03b65c"
-                      fill="#03b65c"
+                      stroke={INCOME}
+                      fill={INCOME}
                       fillOpacity={0.14}
                       strokeWidth={2}
                     />
                     <Area
                       type="monotone"
                       dataKey="expenses"
-                      stroke="#f43f5e"
-                      fill="#f43f5e"
+                      stroke={EXPENSE}
+                      fill={EXPENSE}
                       fillOpacity={0.12}
                       strokeWidth={2}
                     />
                     <Area
                       type="monotone"
                       dataKey="invested"
-                      stroke="#008d41"
-                      fill="#008d41"
+                      stroke={INVESTED}
+                      fill={INVESTED}
                       fillOpacity={0.12}
                       strokeWidth={2}
                     />
@@ -426,7 +431,7 @@ function Analytics() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Net Savings</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
                   {formatINR(analytics.summary.savings)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -437,7 +442,7 @@ function Analytics() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Avg Daily Spend</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
                   {formatINR(analytics.summary.avgDailySpending)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -448,7 +453,7 @@ function Analytics() {
             <Card>
               <CardContent className="p-4 sm:p-5">
                 <div className="text-xs font-medium text-muted-foreground">Invested</div>
-                <div className="mt-1.5 text-xl sm:text-2xl font-bold text-brand-2 dark:text-brand-6 tabular-nums">
+                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-chart-3 tabular-nums">
                   {formatINR(analytics.summary.totalInvested)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -499,8 +504,8 @@ function Analytics() {
                         <ChartTooltipContent valueFormatter={(v) => formatINR(v)} />
                       }
                     />
-                    <Bar dataKey="income" fill="#03b65c" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="expense" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="income" fill={INCOME} radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="expense" fill={EXPENSE} radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ChartContainer>
               )}
@@ -571,14 +576,14 @@ function Analytics() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium flex items-center gap-1.5">
-                    <TrendingDown className="h-4 w-4 text-brand-2" />
+                    <TrendingDown className="h-4 w-4 text-chart-3" />
                     Fixed Essentials
                   </span>
                   <span className="tabular-nums font-semibold">
                     {formatINR(fixedVariable.fixed)} ({fixedVariable.fixedPct}%)
                   </span>
                 </div>
-                <Progress value={fixedVariable.fixedPct} indicatorClassName="bg-brand-2" />
+                <Progress value={fixedVariable.fixedPct} indicatorClassName="bg-chart-3" />
               </div>
 
               <div className="space-y-2">
