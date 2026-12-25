@@ -73,6 +73,18 @@ const SAMPLE_ACTIVITY = [
 
 function Landing() {
   const [active, setActive] = useState<BoardId>('overview');
+  const [visitors, setVisitors] = useState<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/visitors', { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (typeof d?.visitors === 'number') setVisitors(d.visitors);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -241,6 +253,9 @@ function Landing() {
 
       <footer className="relative z-10 pb-6 text-center text-xs text-white/85 drop-shadow-sm">
         FinTrack · Personal Finance Tracker
+        {visitors !== null && (
+          <span className="tabular-nums"> · {visitors.toLocaleString()} visitors</span>
+        )}
       </footer>
     </div>
   );
