@@ -135,8 +135,13 @@ function Landing() {
 
       <main className="relative z-10 mx-auto w-full max-w-6xl px-4 pt-6 pb-16 sm:px-8 sm:pt-10">
         <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
-          <p className="rounded-full border border-white/40 bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
-            Personal board for bank mail
+          <p className="inline-flex items-center gap-2 rounded-full border border-white/40 bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
+            <span>Personal board for bank mail</span>
+            {visitors !== null && (
+              <span className="tabular-nums border-l border-white/40 pl-2">
+                {visitors.toLocaleString()} visitors
+              </span>
+            )}
           </p>
           <h1 className="mt-4 text-4xl font-bold tracking-tight text-white drop-shadow-md sm:text-6xl leading-[1.08]">
             See the month
@@ -253,9 +258,6 @@ function Landing() {
 
       <footer className="relative z-10 pb-6 text-center text-xs text-white/85 drop-shadow-sm">
         FinTrack · Personal Finance Tracker
-        {visitors !== null && (
-          <span className="tabular-nums"> · {visitors.toLocaleString()} visitors</span>
-        )}
       </footer>
     </div>
   );
