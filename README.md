@@ -123,3 +123,7 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 ## License
 
 [MIT](LICENSE)
+
+## Icons
+
+The icons in `src/components/icons/` are from [Lunicons](https://lunicons.app) (free collection, outline style) and are not covered by this project's license. You may use them as part of this project and its forks. To use them anywhere else, get a license at https://lunicons.app/license.

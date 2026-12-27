@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BrainCircuit, Lightbulb, Play, RefreshCw, Sparkles } from 'lucide-react';
+import { BrainCircuit, Lightbulb, Play, RefreshCw, Sparkles } from '@/components/icons/lucide-compat';
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';

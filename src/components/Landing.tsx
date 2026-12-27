@@ -17,7 +17,7 @@ import {
   Settings as SettingsIcon,
   TrendingUp,
   Wallet,
-} from 'lucide-react';
+} from '@/components/icons/lucide-compat';
 import { CloudShader } from '@/components/ui/cloud-shader';
 
 type BoardId = 'overview' | 'ledger' | 'analytics' | 'insights' | 'sync';
