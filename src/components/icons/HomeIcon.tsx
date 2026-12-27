@@ -1,0 +1,10 @@
+import type { SVGProps } from "react";
+
+export function HomeIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg width="24" height="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M4 17V11A2 2 0 0 1 4.8 9.4L10.2 5.35A3 3 0 0 1 13.8 5.35L19.2 9.4A2 2 0 0 1 20 11V17A3 3 0 0 1 17 20H7A3 3 0 0 1 4 17Z"/>
+      <path d="M12 13V16"/>
+    </svg>
+  );
+}

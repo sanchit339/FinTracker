@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { RefreshCw, TrendingDown, TrendingUp } from '@/components/icons/lucide-compat';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';

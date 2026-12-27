@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Trash2,
   Unplug,
-} from 'lucide-react';
+} from '@/components/icons/lucide-compat';
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';

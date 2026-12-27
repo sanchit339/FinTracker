@@ -14,7 +14,7 @@ import {
   Filter,
   Search,
   X,
-} from 'lucide-react';
+} from '@/components/icons/lucide-compat';
 import { toast } from 'sonner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
