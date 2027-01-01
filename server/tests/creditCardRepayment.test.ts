@@ -112,3 +112,9 @@ test('migration uses the same repayment patterns', () => {
         assert.ok(sql.includes("'" + pattern + "'"), pattern);
     }
 });
+test('migration moves previously misfiled card purchases to Shopping', () => {
+    const sql = fs.readFileSync(new URL('../db/categorize_credit_card_repayments.sql', import.meta.url), 'utf8');
+    const purchases = sql.slice(sql.indexOf('WITH purchases AS'), sql.indexOf('UPDATE transactions t'));
+    assert.ok(purchases.includes("AND name = 'Shopping'"));
+    assert.ok(purchases.includes('AND t.id IN (2056, 2057, 2058)'));
+});

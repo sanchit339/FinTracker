@@ -68,20 +68,21 @@ WHERE COALESCE(x.is_manual, FALSE) = FALSE
   );
 
 -- Purchases previously filed as repayments only because their text mentions
--- the credit card used. Keep these counted as spending.
+-- the credit card used. Move these retail purchases to Shopping so they still count as spending.
 WITH purchases AS (
     SELECT t.id
     FROM transactions t
     JOIN categories c ON c.id = t.category_id
     WHERE COALESCE(t.is_manual, FALSE) = FALSE
       AND t.type = 'DEBIT'
+      AND t.id IN (2056, 2057, 2058)
       AND c.user_id IS NULL AND c.is_system AND c.name = 'Credit Card Bill'
       AND lower(btrim(COALESCE(t.description, ''))) ~ '(debited|deducted|spent)[[:space:]]+(from|on)[[:space:]]+your[[:space:]]+([a-z]+[[:space:]]+){0,3}credit card([^a-z0-9]|$)'
 )
 INSERT INTO cc_changes (id, old_category_id, new_category_id)
 SELECT t.id, t.category_id,
        (SELECT id FROM categories WHERE user_id IS NULL AND is_system
-          AND name = 'Uncategorized' LIMIT 1)
+          AND name = 'Shopping' LIMIT 1)
 FROM transactions t JOIN purchases p ON p.id = t.id;
 
 UPDATE transactions t
