@@ -33,6 +33,7 @@ interface CategorySpend {
   amount: number;
   count: number;
   percentage: number;
+  excludedFromSpending?: boolean;
 }
 
 interface Transaction {
@@ -85,7 +86,7 @@ function Dashboard() {
   const loading = balance.loading;
   const stats = balance.data;
   const recentTransactions = activity.data?.transactions ?? [];
-  const categories = breakdown.data?.categoryBreakdown.slice(0, 5) ?? [];
+  const categories = breakdown.data?.categoryBreakdown.filter((c) => !c.excludedFromSpending).slice(0, 5) ?? [];
   const lastAttempt = sync.data?.synced ? new Date(sync.data.lastSyncAt) : null;
   const successful = lastAttempt && (!sync.data.status || sync.data.status === 'SUCCESS');
 
