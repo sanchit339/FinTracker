@@ -5,8 +5,9 @@ import { buildPatternFindings, Transaction, PatternFinding } from './patternEngi
 import { buildTransactionClusters, MIN_CLUSTER_DEBITS, TransactionCluster } from './clusterEngine.js';
 import ensureInsightsSchema from './insightsSchema.js';
 import { isRepaymentTransaction } from './creditCardRepayment.js';
+import { STORED_IST_SQL, STORED_UTC_INSTANT_SQL } from './istTime.js';
 
-const REPORT_VERSION = 2;
+const REPORT_VERSION = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLUSTER_REBUILD_INTERVAL_MS = 7 * DAY_MS;
 const WINDOW_DAYS = 120;
@@ -134,8 +135,9 @@ const calendarDate = (instant: Date) =>
 export function reportWindow(month: string | null, now: Date) {
     const bounds = getMonthBounds(month);
     if (!Number.isFinite(bounds.end.getTime()) || bounds.monthKey < '1000-01' || bounds.start > now) throw new Error('Invalid month. Choose the current month or earlier.');
-    const end = new Date(Math.min(now.getTime(), bounds.end.getTime()));
-    const through = calendarDate(end);
+    // Match Analytics: the selected month includes the whole IST month,
+    // including dates later in the current month.
+    const through = calendarDate(bounds.end);
     const until = new Date(new Date(through + 'T00:00:00+05:30').getTime() + DAY_MS);
     const start = new Date(until.getTime() - WINDOW_DAYS * DAY_MS);
     return { bounds, start, until, through };
@@ -146,12 +148,12 @@ type ReportWindow = ReturnType<typeof reportWindow>;
 async function loadInputs(userId: number, window: ReportWindow) {
     const { rows } = await pool.query<Transaction>(
         `SELECT t.id, t.amount, t.type, t.description, t.merchant,
-                t.transaction_date AT TIME ZONE 'Asia/Kolkata' AS transaction_date,
+                ${STORED_UTC_INSTANT_SQL} AS transaction_date,
                 c.name AS category_name,
                 (c.user_id IS NULL AND COALESCE(c.is_system, FALSE)) AS category_is_system
          FROM transactions t
          LEFT JOIN categories c ON t.category_id = c.id
-         WHERE t.user_id = $1 AND t.transaction_date >= $2 AND t.transaction_date < $3
+         WHERE t.user_id = $1 AND ${STORED_IST_SQL} >= $2::timestamp AND ${STORED_IST_SQL} < $3::timestamp
          ORDER BY t.transaction_date, t.id`,
         [userId, calendarDate(window.start), calendarDate(window.until)]
     );

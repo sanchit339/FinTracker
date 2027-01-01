@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
 import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
+import { STORED_IST_SQL, istMonthKey } from '../services/istTime.js';
 
 const router = Router();
 
@@ -87,7 +88,7 @@ router.get('/overview', async (req: Request, res: Response) => {
         // Month-by-month income, expenses, investments across all history
         const monthlyQuery = `
             SELECT
-                TO_CHAR(DATE_TRUNC('month', t.transaction_date), 'YYYY-MM') as month_key,
+                TO_CHAR(DATE_TRUNC('month', ${STORED_IST_SQL}), 'YYYY-MM') as month_key,
                 SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END) as total_income,
                 SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN t.amount ELSE 0 END) as total_expenses,
                 SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') = 'Investment' THEN t.amount ELSE 0 END) as total_invested,
@@ -97,8 +98,8 @@ router.get('/overview', async (req: Request, res: Response) => {
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1
-            GROUP BY DATE_TRUNC('month', t.transaction_date)
-            ORDER BY DATE_TRUNC('month', t.transaction_date) ASC
+            GROUP BY DATE_TRUNC('month', ${STORED_IST_SQL})
+            ORDER BY DATE_TRUNC('month', ${STORED_IST_SQL}) ASC
         `;
 
         const categoryQuery = `
@@ -233,7 +234,7 @@ router.get('/stats', async (req: Request, res: Response) => {
         const range =
             parseMonthQuery(month) ||
             parseMonthQuery(typeof startDate === 'string' ? startDate.slice(0, 7) : null) ||
-            calendarMonthRange(now.getFullYear(), now.getMonth() + 1);
+            calendarMonthRange(...istMonthKey(now).split('-').map(Number) as [number, number]);
 
         // Half-open [start, next-month) so IST/UTC conversion cannot pull in the
         // previous month or drop the last evening of the selected month.
@@ -253,19 +254,19 @@ router.get('/stats', async (req: Request, res: Response) => {
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
-            AND t.transaction_date >= $2
-            AND t.transaction_date < $3
+            AND ${STORED_IST_SQL} >= $2::timestamp
+            AND ${STORED_IST_SQL} < $3::timestamp
         `;
 
         const uniqueDaysQuery = `
-            SELECT COUNT(DISTINCT DATE(t.transaction_date)) as transaction_days
+            SELECT COUNT(DISTINCT DATE(${STORED_IST_SQL})) as transaction_days
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
             AND t.type = 'DEBIT'
             AND ${NON_EXPENSE_FILTER}
-            AND t.transaction_date >= $2
-            AND t.transaction_date < $3
+            AND ${STORED_IST_SQL} >= $2::timestamp
+            AND ${STORED_IST_SQL} < $3::timestamp
         `;
 
         const categoryQuery = `
@@ -278,8 +279,8 @@ router.get('/stats', async (req: Request, res: Response) => {
             WHERE t.user_id = $1 
             AND t.type = 'DEBIT'
             AND ${NON_EXPENSE_FILTER}
-            AND t.transaction_date >= $2
-            AND t.transaction_date < $3
+            AND ${STORED_IST_SQL} >= $2::timestamp
+            AND ${STORED_IST_SQL} < $3::timestamp
             GROUP BY c.name
             ORDER BY total_amount DESC
         `;
@@ -293,23 +294,23 @@ router.get('/stats', async (req: Request, res: Response) => {
             WHERE t.user_id = $1 
             AND t.type = 'DEBIT'
             AND COALESCE(c.name, '') = 'Investment'
-            AND t.transaction_date >= $2
-            AND t.transaction_date < $3
+            AND ${STORED_IST_SQL} >= $2::timestamp
+            AND ${STORED_IST_SQL} < $3::timestamp
         `;
 
         // EXTRACT(DAY) stays in the DB calendar so JS timezone conversion cannot
         // shift a midnight timestamp onto the previous/next day.
         const dailyQuery = `
             SELECT 
-                EXTRACT(DAY FROM t.transaction_date)::int as day,
+                EXTRACT(DAY FROM ${STORED_IST_SQL})::int as day,
                 SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN t.amount ELSE 0 END) as daily_expenses,
                 SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END) as daily_income
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
-            AND t.transaction_date >= $2
-            AND t.transaction_date < $3
-            GROUP BY EXTRACT(DAY FROM t.transaction_date)
+            AND ${STORED_IST_SQL} >= $2::timestamp
+            AND ${STORED_IST_SQL} < $3::timestamp
+            GROUP BY EXTRACT(DAY FROM ${STORED_IST_SQL})
             ORDER BY day ASC
         `;
 
