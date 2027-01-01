@@ -1,3 +1,4 @@
+import { CREDIT_CARD_REPAYMENT_CATEGORY, cardPurchaseMerchant, isCreditCardRepayment } from './creditCardRepayment.js';
 export interface EmailData {
     id: string;
     subject: string;
@@ -540,8 +541,24 @@ class EmailParser {
     }
 
     // Categorize transaction based on description
-    categorizeTransaction(description: string, amount: any = null): string {
+    categorizeTransaction(description: string, amount: any = null, type?: string | null, bank?: string | null): string {
         if (!description) return 'Uncategorized';
+
+        if (isCreditCardRepayment(description, type, bank)) {
+            return CREDIT_CARD_REPAYMENT_CATEGORY;
+        }
+
+        // Older HDFC alerts stored the whole purchase message as the description.
+        // Categorize the merchant, not the words describing the card used.
+        const purchaseMerchant = cardPurchaseMerchant(description);
+        if (purchaseMerchant !== null) {
+            if (!purchaseMerchant) {
+                return Number(amount) === 13 ? 'Transportation' : 'Uncategorized';
+            }
+            const result = this.categorizeTransaction(purchaseMerchant, amount, type, bank);
+            // Paying for a purchase doesn't become a repayment based on its merchant.
+            return result === CREDIT_CARD_REPAYMENT_CATEGORY ? 'Uncategorized' : result;
+        }
 
         const desc = description.toLowerCase();
 
@@ -571,14 +588,6 @@ class EmailParser {
             desc.includes('payment received') ||
             (desc.includes('income') && !desc.includes('credit card'))) {
             return 'Salary';
-        }
-
-        // Credit Card Bill — avoid matching "credited" via short "cred" substring
-        if (desc.includes('credit card') ||
-            desc.includes('cc bill') ||
-            desc.includes('card payment') ||
-            (desc.includes('cred') && !desc.includes('credit') && !desc.includes('credited'))) {
-            return 'Credit Card Bill';
         }
 
         // Food & Dining (check early - specific)

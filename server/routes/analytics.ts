@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
+import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
 
 const router = Router();
 
-// Categories that represent asset allocation, not spending
-const NON_EXPENSE_CATEGORIES = `('Investment')`;
+// Investments are asset allocation; card repayments are transfers between own accounts.
+const NON_EXPENSE_FILTER = `(COALESCE(c.name, '') != 'Investment' AND ${NON_REPAYMENT_SQL})`;
 const MONTH_KEY_RE = /^(\d{4})-(\d{2})$/;
 
 interface TotalsRow {
@@ -87,11 +88,11 @@ router.get('/overview', async (req: Request, res: Response) => {
         const monthlyQuery = `
             SELECT
                 TO_CHAR(DATE_TRUNC('month', t.transaction_date), 'YYYY-MM') as month_key,
-                SUM(CASE WHEN t.type = 'CREDIT' THEN t.amount ELSE 0 END) as total_income,
-                SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES} THEN t.amount ELSE 0 END) as total_expenses,
+                SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END) as total_income,
+                SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN t.amount ELSE 0 END) as total_expenses,
                 SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') = 'Investment' THEN t.amount ELSE 0 END) as total_invested,
-                COUNT(CASE WHEN t.type = 'CREDIT' THEN 1 END) as income_count,
-                COUNT(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES} THEN 1 END) as expense_count,
+                COUNT(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN 1 END) as income_count,
+                COUNT(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN 1 END) as expense_count,
                 COUNT(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') = 'Investment' THEN 1 END) as investment_count
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
@@ -109,7 +110,7 @@ router.get('/overview', async (req: Request, res: Response) => {
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1
             AND t.type = 'DEBIT'
-            AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES}
+            AND ${NON_EXPENSE_FILTER}
             GROUP BY c.name
             ORDER BY total_amount DESC
         `;
@@ -242,12 +243,13 @@ router.get('/stats', async (req: Request, res: Response) => {
         // Total income and expenses — Investment is excluded from expenses
         // (it is asset allocation, not consumption spending).
         // Rent and Food & Dining ARE included as real expenses.
+        // Credit card repayments are excluded from both income and expenses.
         const totalsQuery = `
             SELECT 
-                SUM(CASE WHEN t.type = 'CREDIT' THEN t.amount ELSE 0 END) as total_income,
-                SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES} THEN t.amount ELSE 0 END) as total_expenses,
-                COUNT(CASE WHEN t.type = 'CREDIT' THEN 1 END) as income_count,
-                COUNT(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES} THEN 1 END) as expense_count
+                SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END) as total_income,
+                SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN t.amount ELSE 0 END) as total_expenses,
+                COUNT(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN 1 END) as income_count,
+                COUNT(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN 1 END) as expense_count
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
@@ -261,7 +263,7 @@ router.get('/stats', async (req: Request, res: Response) => {
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
             AND t.type = 'DEBIT'
-            AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES}
+            AND ${NON_EXPENSE_FILTER}
             AND t.transaction_date >= $2
             AND t.transaction_date < $3
         `;
@@ -275,7 +277,7 @@ router.get('/stats', async (req: Request, res: Response) => {
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
             AND t.type = 'DEBIT'
-            AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES}
+            AND ${NON_EXPENSE_FILTER}
             AND t.transaction_date >= $2
             AND t.transaction_date < $3
             GROUP BY c.name
@@ -300,8 +302,8 @@ router.get('/stats', async (req: Request, res: Response) => {
         const dailyQuery = `
             SELECT 
                 EXTRACT(DAY FROM t.transaction_date)::int as day,
-                SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') NOT IN ${NON_EXPENSE_CATEGORIES} THEN t.amount ELSE 0 END) as daily_expenses,
-                SUM(CASE WHEN t.type = 'CREDIT' THEN t.amount ELSE 0 END) as daily_income
+                SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN t.amount ELSE 0 END) as daily_expenses,
+                SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END) as daily_income
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 

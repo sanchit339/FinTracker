@@ -3,6 +3,7 @@ import pool from '../config/database.js';
 import { buildPatternFindings, Transaction, PatternFinding } from './patternEngine.js';
 import { buildTransactionClusters, TransactionCluster } from './clusterEngine.js';
 import ensureInsightsSchema from './insightsSchema.js';
+import { isRepaymentTransaction } from './creditCardRepayment.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLUSTER_REBUILD_INTERVAL_MS = 7 * DAY_MS;
@@ -136,8 +137,9 @@ const buildSummary = ({ transactions, monthBounds, newTransactionsCount, generat
         return date >= monthBounds.start && date <= monthBounds.end;
     });
 
-    const debitTransactions = periodTransactions.filter((transaction) => transaction.type === 'DEBIT');
-    const creditTransactions = periodTransactions.filter((transaction) => transaction.type === 'CREDIT');
+    const financialTransactions = periodTransactions.filter((transaction) => !isRepaymentTransaction(transaction));
+    const debitTransactions = financialTransactions.filter((transaction) => transaction.type === 'DEBIT');
+    const creditTransactions = financialTransactions.filter((transaction) => transaction.type === 'CREDIT');
 
     const totalExpenses = debitTransactions.reduce((sum, transaction) => sum + toNumber(transaction.amount), 0);
     const totalIncome = creditTransactions.reduce((sum, transaction) => sum + toNumber(transaction.amount), 0);
@@ -165,6 +167,7 @@ const buildSummary = ({ transactions, monthBounds, newTransactionsCount, generat
 
     const previousBounds = getPreviousMonthBounds(monthBounds);
     const previousMonthExpenses = transactions
+        .filter((transaction) => !isRepaymentTransaction(transaction))
         .filter((transaction) => {
             const date = new Date(transaction.transaction_date);
             return transaction.type === 'DEBIT' && date >= previousBounds.start && date <= previousBounds.end;
@@ -348,7 +351,8 @@ class InsightsService {
                     t.description,
                     t.merchant,
                     t.transaction_date,
-                    c.name AS category_name
+                    c.name AS category_name,
+                    (c.user_id IS NULL AND COALESCE(c.is_system, FALSE)) AS category_is_system
                  FROM transactions t
                  LEFT JOIN categories c ON t.category_id = c.id
                  WHERE t.user_id = $1
@@ -359,9 +363,10 @@ class InsightsService {
             );
 
             const transactions = transactionsResult.rows;
-            const patternFindings = buildPatternFindings(transactions, now);
+            const incomeAndSpending = transactions.filter((transaction) => !isRepaymentTransaction(transaction));
+            const patternFindings = buildPatternFindings(incomeAndSpending, now);
 
-            const debitTransactions = transactions.filter((transaction) => transaction.type === 'DEBIT');
+            const debitTransactions = incomeAndSpending.filter((transaction) => transaction.type === 'DEBIT');
             const clusterResult = shouldRebuildClusters
                 ? buildTransactionClusters(debitTransactions)
                 : { clusters: [], skipped: true, reason: 'Cluster rebuild skipped for this run' };

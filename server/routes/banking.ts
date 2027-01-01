@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
+import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
 
 const router = Router();
 
@@ -98,8 +99,8 @@ router.get('/transactions/recent', async (req: Request, res: Response) => {
         // 3. Aggregate Query
         const aggregateQuery = `
             SELECT 
-                COALESCE(SUM(CASE WHEN t.type = 'CREDIT' THEN t.amount ELSE 0 END), 0) as total_income,
-                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' THEN t.amount ELSE 0 END), 0) as total_expenses
+                COALESCE(SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END), 0) as total_income,
+                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END), 0) as total_expenses
             ${baseJoins}
             ${whereClause}
         `;

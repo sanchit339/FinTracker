@@ -79,6 +79,18 @@ Use **Settings → Sync & Backfill** to import older mail from a date range.
 
 To use Insights, also apply `server/db/add_insights_tables.sql` to the Compose database.
 
+## Credit card repayments
+
+Payments towards credit card bills through CRED or Kiwi (GoKiwi), explicit credit card bill payments, and AU Bank card payment alerts are filed under the **Credit Card Bill** system category. Both the bank debit and the corresponding card credit remain visible in Transactions, but neither is counted as spending or income. Purchases made with a credit card still count as spending.
+
+For an existing database, back it up, pause Gmail sync, and apply:
+
+```bash
+psql -d portfoliio_db -v ON_ERROR_STOP=1 -f server/db/categorize_credit_card_repayments.sql
+```
+
+Then deploy the application. If any transactions were imported before deployment, run the same migration again before resuming normal use. Avoid rerunning it later if you have manually changed the categories of these transactions, because it may reapply the automatic rules.
+
 ## Scripts
 
 | Command                | What it does                                  |

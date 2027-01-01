@@ -1,6 +1,7 @@
 import pool from '../config/database.js';
 import gmailService from './gmailService.js';
 import emailParser from './emailParser.js';
+import { CREDIT_CARD_REPAYMENT_CATEGORY, isCreditCardRepayment, isPurchase, isIncomingOrRefund } from './creditCardRepayment.js';
 
 class SyncService {
     private async getRefreshToken(userId: number): Promise<string> {
@@ -227,7 +228,11 @@ class SyncService {
                 }
 
                 // Get category ID
-                const categoryId = await this.getCategoryId(parsedTx.description, parsedTx.amount, userId);
+                const categoryId = await this.getCategoryId(parsedTx.description, parsedTx.amount, userId, {
+                    type: parsedTx.type,
+                    bank: parsedTx.bank,
+                    merchant: parsedTx.merchant
+                });
 
                 // Check if transaction already exists for this user
                 const exists = await this.transactionExists(userId, emailData.id);
@@ -284,14 +289,27 @@ class SyncService {
     /**
      * Get category ID for a transaction
      */
-    async getCategoryId(description: string, amount: number, userId: number): Promise<number | null> {
-        const categoryName = emailParser.categorizeTransaction(description, amount);
+    async getCategoryId(
+        description: string,
+        amount: number,
+        userId: number,
+        details?: { type?: string | null; bank?: string | null; merchant?: string | null }
+    ): Promise<number | null> {
+        const merchantRepayment =
+            details?.type === 'DEBIT' &&
+            !/^(spent at|refund at)\s/i.test(description || '') &&
+            !isPurchase(description) &&
+            !isIncomingOrRefund(description) &&
+            isCreditCardRepayment(details.merchant || '', details.type, details.bank);
+        const categoryName = merchantRepayment
+            ? CREDIT_CARD_REPAYMENT_CATEGORY
+            : emailParser.categorizeTransaction(description, amount, details?.type, details?.bank);
         const categoryResult = await pool.query(
             `SELECT id FROM categories
              WHERE lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))) = lower($1)
-               AND ((user_id IS NULL AND is_system) OR user_id = $2)
+               AND ((user_id IS NULL AND is_system) OR (user_id = $2 AND NOT $3::boolean))
              ORDER BY is_system DESC, id LIMIT 1`,
-            [categoryName, userId]
+            [categoryName, userId, categoryName === CREDIT_CARD_REPAYMENT_CATEGORY]
         );
         return categoryResult.rows[0]?.id || null;
     }

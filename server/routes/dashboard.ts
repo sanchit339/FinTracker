@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
+import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
 
 const router = Router();
 
@@ -20,8 +21,8 @@ router.get('/stats', async (req: Request, res: Response) => {
         const statsResult = await pool.query(
             `SELECT
                 COUNT(*) as total_transactions,
-                COALESCE(SUM(CASE WHEN t.type = 'CREDIT' THEN t.amount ELSE 0 END), 0) as total_income,
-                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') != 'Investment' THEN t.amount ELSE 0 END), 0) as total_expenses,
+                COALESCE(SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END), 0) as total_income,
+                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') != 'Investment' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END), 0) as total_expenses,
                 COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND COALESCE(c.name, '') = 'Investment' THEN t.amount ELSE 0 END), 0) as total_invested
              FROM transactions t
              LEFT JOIN categories c ON t.category_id = c.id

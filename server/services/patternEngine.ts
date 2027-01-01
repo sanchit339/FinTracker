@@ -4,6 +4,7 @@ export interface Transaction {
     account_id: number | null;
     category_id: number | null;
     category_name?: string | null;
+    category_is_system?: boolean | null;
     type: 'DEBIT' | 'CREDIT';
     amount: number | string;
     description: string;
