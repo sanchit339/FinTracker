@@ -1,4 +1,6 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useEffect, useState, useMemo } from 'react';
+import { useApiQuery } from '@/lib/use-api-query';
 import {
   ColumnDef,
   SortingState,
@@ -85,68 +87,98 @@ interface Pagination {
   hasMore: boolean;
 }
 
-interface Stats {
-  income: number;
-  expense: number;
+interface LedgerPage {
+  transactions: Transaction[];
+  pagination: Pagination;
+  aggregates: { totalIncome: number; totalExpenses: number };
+}
+
+function readPage(page: LedgerPage) {
+  if (!Array.isArray(page.transactions) || !Number.isFinite(page.pagination?.total) ||
+      typeof page.pagination.hasMore !== 'boolean' || !Number.isFinite(page.aggregates?.totalIncome) ||
+      !Number.isFinite(page.aggregates?.totalExpenses)) {
+    throw new Error('Incomplete transaction page');
+  }
+  return page;
+}
+
+function readBanks(value: { banks: string[] }) {
+  if (!Array.isArray(value.banks)) throw new Error('Missing banks');
+  return value;
+}
+
+function readCategories(value: { categories: Category[] }) {
+  if (!Array.isArray(value.categories)) throw new Error('Missing categories');
+  return value;
+}
+
+const emptyCriteria = { selectedBank: 'ALL', selectedCategory: 'ALL', startDate: '', endDate: '' };
+const emptyRows: Transaction[] = [];
+const emptyCategories: Category[] = [];
+
+function pageUrl(filters: TransactionFilters, searchTerm: string, criteria: typeof emptyCriteria) {
+  const { selectedBank, selectedCategory, startDate, endDate } = criteria;
+  const params = new URLSearchParams({
+    limit: String(filters.limit),
+    offset: String(filters.offset),
+  });
+
+  if (filters.type !== 'ALL') params.append('type', filters.type);
+  if (searchTerm) params.append('search', searchTerm);
+  if (selectedCategory !== 'ALL') params.append('categoryId', selectedCategory);
+  if (selectedBank !== 'ALL') params.append('bank', selectedBank);
+
+  if (startDate) {
+    const d = new Date(startDate);
+    d.setHours(0, 0, 0, 0);
+    params.append('startDate', d.toISOString());
+  }
+  if (endDate) {
+    const d = new Date(endDate);
+    d.setHours(23, 59, 59, 999);
+    params.append('endDate', d.toISOString());
+  }
+
+  return `/api/banking/transactions/recent?${params}`;
 }
 
 function Transactions() {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [filters, setFilters] = useState<TransactionFilters>({
-    type: 'ALL',
-    limit: 20,
-    offset: 0,
-  });
-  const [pagination, setPagination] = useState<Pagination>({
-    total: 0,
-    hasMore: false,
-  });
-  const [searchTerm, setSearchTerm] = useState<string>('');
-  const [startDate, setStartDate] = useState<string>('');
-  const [endDate, setEndDate] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [selectedBank, setSelectedBank] = useState<string>('ALL');
-  const [filteredStats, setFilteredStats] = useState<Stats>({ income: 0, expense: 0 });
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [banks, setBanks] = useState<string[]>([]);
+  const [filters, setFilters] = useState<TransactionFilters>({ type: 'ALL', limit: 20, offset: 0 });
+  const [searchTerm, setSearchTerm] = useState('');
+  const [criteria, setCriteria] = useState(emptyCriteria);
+  const [draft, setDraft] = useState(emptyCriteria);
+  const { selectedBank, selectedCategory, startDate, endDate } = criteria;
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   useEffect(() => {
-    fetchCategories();
-    fetchBanks();
-  }, []);
-
-  const fetchBanks = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/banking/banks', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setBanks(data.banks || []);
+    if (!mobileFiltersOpen) return;
+    // After a select unmounts, Radix can briefly have no active Escape listener.
+    // An open picker owns Escape first. Only dismiss the drawer for an unhandled key.
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing &&
+          !document.querySelector('[role="listbox"][data-state="open"]')) {
+        setMobileFiltersOpen(false);
       }
-    } catch (error) {
-      console.error('Error fetching banks:', error);
-    }
-  };
+    };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [mobileFiltersOpen]);
 
-  const fetchCategories = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/banking/categories', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setCategories(data.categories || []);
-      }
-    } catch (error) {
-      console.error('Error fetching categories:', error);
-    }
+  const ledger = useApiQuery(pageUrl(filters, searchTerm, criteria), readPage);
+  const bankOptions = useApiQuery('/api/banking/banks', readBanks);
+  const categoryOptions = useApiQuery('/api/banking/categories', readCategories);
+  const categories = categoryOptions.data?.categories ?? emptyCategories;
+  const banks = bankOptions.data?.banks ?? [];
+  const transactions = ledger.data?.transactions ?? emptyRows;
+  const { loading } = ledger;
+  const pagination = ledger.data?.pagination;
+  const totals = ledger.data?.aggregates;
+
+  const applyCriteria = (change: Partial<typeof criteria>) => {
+    setCriteria((prev) => ({ ...prev, ...change }));
+    setFilters((prev) => ({ ...prev, offset: 0 }));
   };
 
   const handleCategoryUpdate = async (txId: number, newCategoryId: string) => {
@@ -168,13 +200,8 @@ function Transactions() {
 
       const parsedId = parseInt(newCategoryId, 10);
       const category = categories.find((c) => c.id === parsedId);
-      setTransactions((prev) =>
-        prev.map((tx) =>
-          tx.id === txId
-            ? { ...tx, category_id: parsedId, category_name: category ? category.name : null }
-            : tx
-        )
-      );
+      // Re-query because moving a row out of a filtered category changes totals and pagination.
+      ledger.reload();
       setSelectedTx((prev) =>
         prev && prev.id === txId
           ? { ...prev, category_id: parsedId, category_name: category ? category.name : null }
@@ -186,81 +213,9 @@ function Transactions() {
     }
   };
 
-  const prevFilterValuesRef = useRef({ searchTerm, startDate, endDate, selectedCategory, selectedBank });
-
-  useEffect(() => {
-    const prev = prevFilterValuesRef.current;
-    const filterChanged =
-      prev.searchTerm !== searchTerm ||
-      prev.startDate !== startDate ||
-      prev.endDate !== endDate ||
-      prev.selectedCategory !== selectedCategory ||
-      prev.selectedBank !== selectedBank;
-
-    prevFilterValuesRef.current = { searchTerm, startDate, endDate, selectedCategory, selectedBank };
-
-    if (filterChanged && filters.offset !== 0) {
-      setFilters((p) => ({ ...p, offset: 0 }));
-      return;
-    }
-
-    fetchTransactions();
-  }, [filters, startDate, endDate, searchTerm, selectedCategory, selectedBank]);
-
-  const fetchTransactions = async () => {
-    try {
-      setLoading(true);
-      const token = localStorage.getItem('token');
-
-      const params = new URLSearchParams({
-        limit: String(filters.limit),
-        offset: String(filters.offset),
-      });
-
-      if (filters.type !== 'ALL') params.append('type', filters.type);
-      if (searchTerm) params.append('search', searchTerm);
-      if (selectedCategory !== 'ALL') params.append('categoryId', selectedCategory);
-      if (selectedBank !== 'ALL') params.append('bank', selectedBank);
-
-      if (startDate) {
-        const d = new Date(startDate);
-        d.setHours(0, 0, 0, 0);
-        params.append('startDate', d.toISOString());
-      }
-      if (endDate) {
-        const d = new Date(endDate);
-        d.setHours(23, 59, 59, 999);
-        params.append('endDate', d.toISOString());
-      }
-
-      const response = await fetch(`/api/banking/transactions/recent?${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setTransactions(data.transactions || []);
-        setPagination(data.pagination || { total: 0, hasMore: false });
-        if (data.aggregates) {
-          setFilteredStats({
-            income: data.aggregates.totalIncome || 0,
-            expense: data.aggregates.totalExpenses || 0,
-          });
-        }
-      }
-    } catch {
-      toast.error('Failed to load transactions');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const clearFilters = () => {
     setSearchTerm('');
-    setStartDate('');
-    setEndDate('');
-    setSelectedCategory('ALL');
-    setSelectedBank('ALL');
+    setCriteria(emptyCriteria);
     setFilters((prev) => ({ ...prev, type: 'ALL', offset: 0 }));
   };
 
@@ -300,7 +255,17 @@ function Transactions() {
           <div className="flex max-w-[360px] items-center gap-3">
             <MerchantAvatar name={row.original.description} size="sm" />
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold">{row.original.description}</div>
+              <button
+                type="button"
+                className="block max-w-full cursor-pointer truncate text-left text-sm font-semibold hover:underline"
+                aria-label={`View details for ${row.original.description}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSelectedTx(row.original);
+                }}
+              >
+                {row.original.description}
+              </button>
               <div className="truncate text-xs text-muted-foreground">
                 {row.original.bank_name}
                 {row.original.account_number_masked ? ` · ${row.original.account_number_masked}` : ''}
@@ -318,7 +283,7 @@ function Transactions() {
               value={row.original.category_id ? String(row.original.category_id) : ''}
               onValueChange={(val) => handleCategoryUpdate(row.original.id, val)}
             >
-              <SelectTrigger className="h-8 w-[165px] text-xs">
+              <SelectTrigger aria-label={`Category for ${row.original.description}`} className="h-8 w-[165px] text-xs">
                 <SelectValue placeholder={row.original.category_name || 'Uncategorized'} />
               </SelectTrigger>
               <SelectContent>
@@ -354,7 +319,7 @@ function Transactions() {
               <Amount
                 value={row.original.amount}
                 showSign={isCredit}
-                className={`text-[15px] ${isCredit ? 'text-income' : 'text-foreground'}`}
+                className={`text-[15px] ${isCredit ? 'text-[#08723d] dark:text-income' : 'text-foreground'}`}
               />
             </div>
           );
@@ -391,8 +356,8 @@ function Transactions() {
   }, [transactions]);
 
   const currentPage = Math.floor(filters.offset / filters.limit) + 1;
-  const totalPages = Math.max(1, Math.ceil(pagination.total / filters.limit));
-  const netFiltered = filteredStats.income - filteredStats.expense;
+  const totalPages = Math.max(1, Math.ceil((pagination?.total ?? 0) / filters.limit));
+  const netFiltered = totals ? totals.totalIncome - totals.totalExpenses : null;
 
   return (
     <div className="space-y-5">
@@ -404,12 +369,31 @@ function Transactions() {
         </p>
       </div>
 
-      {/* Summary: what the current filters add up to */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <SummaryTile label="Money in" value={filteredStats.income} tone="in" />
-        <SummaryTile label="Spent" value={filteredStats.expense} tone="out" />
-        <SummaryTile label="Net" value={netFiltered} tone={netFiltered >= 0 ? 'in' : 'out'} signed />
-      </div>
+      {ledger.failed ? (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load transactions or totals for these filters.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={ledger.reload}>Retry</Button>
+        </Alert>
+      ) : (
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <SummaryTile label="Money in" value={totals?.totalIncome} tone="in" />
+          <SummaryTile label="Spent" value={totals?.totalExpenses} tone="out" />
+          <SummaryTile label="Net" value={netFiltered} tone={netFiltered >= 0 ? 'in' : 'out'} signed />
+        </div>
+      )}
+
+      {bankOptions.failed && (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load banks.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={bankOptions.reload}>Retry</Button>
+        </Alert>
+      )}
+      {categoryOptions.failed && (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load categories.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={categoryOptions.reload}>Retry</Button>
+        </Alert>
+      )}
 
       {/* Filter Toolbar */}
       <Card>
@@ -419,7 +403,11 @@ function Transactions() {
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setFilters((prev) => ({ ...prev, offset: 0 }));
+                }}
+                aria-label="Search merchant, VPA, or description"
                 placeholder="Search merchant, VPA, or description..."
                 className="pl-9"
               />
@@ -435,16 +423,22 @@ function Transactions() {
                 }))
               }
             >
-              <TabsList className="grid w-full grid-cols-3 lg:w-auto">
-                <TabsTrigger value="ALL">All</TabsTrigger>
-                <TabsTrigger value="DEBIT">Debit</TabsTrigger>
-                <TabsTrigger value="CREDIT">Credit</TabsTrigger>
+              <TabsList aria-label="Transaction type" className="grid w-full grid-cols-3 lg:w-auto text-foreground/75 dark:text-muted-foreground">
+                <TabsTrigger value="ALL" id="ledger-ALL" aria-controls="ledger-panel">All</TabsTrigger>
+                <TabsTrigger value="DEBIT" id="ledger-DEBIT" aria-controls="ledger-panel">Debit</TabsTrigger>
+                <TabsTrigger value="CREDIT" id="ledger-CREDIT" aria-controls="ledger-panel">Credit</TabsTrigger>
               </TabsList>
             </Tabs>
 
             {/* Mobile Filter Drawer Trigger */}
             <div className="flex items-center gap-2 lg:hidden">
-              <Drawer open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+              <Drawer
+                open={mobileFiltersOpen}
+                onOpenChange={(open) => {
+                  if (open) setDraft(criteria);
+                  setMobileFiltersOpen(open);
+                }}
+              >
                 <DrawerTrigger asChild>
                   <Button variant="outline" className="flex-1">
                     <Filter className="h-4 w-4" />
@@ -457,9 +451,9 @@ function Transactions() {
                   </DrawerHeader>
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <Label>Bank</Label>
-                      <Select value={selectedBank} onValueChange={setSelectedBank}>
-                        <SelectTrigger>
+                      <Label htmlFor="filter-selectedBank">Bank</Label>
+                      <Select value={draft.selectedBank} onValueChange={(value) => setDraft({ ...draft, selectedBank: value })}>
+                        <SelectTrigger id="filter-selectedBank">
                           <SelectValue placeholder="All Banks" />
                         </SelectTrigger>
                         <SelectContent>
@@ -473,9 +467,9 @@ function Transactions() {
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <Label>Category</Label>
-                      <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-                        <SelectTrigger>
+                      <Label htmlFor="filter-selectedCategory">Category</Label>
+                      <Select value={draft.selectedCategory} onValueChange={(value) => setDraft({ ...draft, selectedCategory: value })}>
+                        <SelectTrigger id="filter-selectedCategory">
                           <SelectValue placeholder="All Categories" />
                         </SelectTrigger>
                         <SelectContent>
@@ -490,27 +484,35 @@ function Transactions() {
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-2">
-                        <Label>From</Label>
+                        <Label htmlFor="filter-startDate">From</Label>
                         <Input
                           type="date"
-                          value={startDate}
-                          onChange={(e) => setStartDate(e.target.value)}
+                          id="filter-startDate"
+                          value={draft.startDate}
+                          onChange={(e) => setDraft({ ...draft, startDate: e.target.value })}
                         />
                       </div>
                       <div className="space-y-2">
-                        <Label>To</Label>
+                        <Label htmlFor="filter-endDate">To</Label>
                         <Input
                           type="date"
-                          value={endDate}
-                          onChange={(e) => setEndDate(e.target.value)}
+                          id="filter-endDate"
+                          value={draft.endDate}
+                          onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
                         />
                       </div>
                     </div>
                     <div className="flex gap-2 pt-2">
-                      <Button variant="outline" className="flex-1" onClick={clearFilters}>
+                      <Button variant="outline" className="flex-1" onClick={() => setDraft(emptyCriteria)}>
                         Reset
                       </Button>
-                      <Button className="flex-1" onClick={() => setMobileFiltersOpen(false)}>
+                      <Button
+                        className="flex-1"
+                        onClick={() => {
+                          applyCriteria(draft);
+                          setMobileFiltersOpen(false);
+                        }}
+                      >
                         Apply
                       </Button>
                     </div>
@@ -527,8 +529,8 @@ function Transactions() {
 
             {/* Desktop Inline Filters */}
             <div className="hidden lg:flex flex-wrap items-center gap-2">
-              <Select value={selectedBank} onValueChange={setSelectedBank}>
-                <SelectTrigger className="w-[155px]">
+              <Select value={selectedBank} onValueChange={(value) => applyCriteria({ selectedBank: value })}>
+                <SelectTrigger aria-label="Bank" className="w-[155px]">
                   <SelectValue placeholder="All Banks" />
                 </SelectTrigger>
                 <SelectContent>
@@ -541,8 +543,8 @@ function Transactions() {
                 </SelectContent>
               </Select>
 
-              <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-                <SelectTrigger className="w-[180px]">
+              <Select value={selectedCategory} onValueChange={(value) => applyCriteria({ selectedCategory: value })}>
+                <SelectTrigger aria-label="Category" className="w-[180px]">
                   <SelectValue placeholder="All Categories" />
                 </SelectTrigger>
                 <SelectContent>
@@ -558,14 +560,14 @@ function Transactions() {
               <Input
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => applyCriteria({ startDate: e.target.value })}
                 className="w-[145px]"
                 aria-label="Start date"
               />
               <Input
                 type="date"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => applyCriteria({ endDate: e.target.value })}
                 className="w-[145px]"
                 aria-label="End date"
               />
@@ -581,148 +583,158 @@ function Transactions() {
         </CardContent>
       </Card>
 
-      {/* Desktop DataTable */}
-      <Card className="hidden md:block">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              Array.from({ length: 6 }).map((_, i) => (
-                <TableRow key={i}>
-                  <TableCell colSpan={4}>
-                    <Skeleton className="h-8 w-full" />
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : table.getRowModel().rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">
-                  No transactions match your current filters.
-                </TableCell>
-              </TableRow>
-            ) : (
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  onClick={() => setSelectedTx(row.original)}
-                  className="cursor-pointer"
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
+      <div
+        role="tabpanel"
+        id="ledger-panel"
+        aria-labelledby={`ledger-${filters.type}`}
+        className="space-y-5"
+        hidden={ledger.failed}
+      >
+        {/* Desktop DataTable */}
+        <Card className="hidden md:block">
+          <Table>
+            <TableHeader>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow key={headerGroup.id}>
+                  {headerGroup.headers.map((header) => (
+                    <TableHead key={header.id}>
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(header.column.columnDef.header, header.getContext())}
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {loading ? (
+                Array.from({ length: 6 }).map((_, i) => (
+                  <TableRow key={i}>
+                    <TableCell colSpan={4}>
+                      <Skeleton className="h-8 w-full" />
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : table.getRowModel().rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">
+                    No transactions match your current filters.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                table.getRowModel().rows.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    onClick={() => setSelectedTx(row.original)}
+                    className="cursor-pointer"
+                  >
+                    {row.getVisibleCells().map((cell) => (
+                      <TableCell key={cell.id}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </Card>
 
-      {/* Mobile Date-Grouped Cards */}
-      <div className="space-y-4 md:hidden">
-        {loading ? (
-          Array.from({ length: 4 }).map((_, i) => (
-            <Card key={i}>
-              <CardContent className="p-4">
-                <Skeleton className="h-12 w-full" />
+        {/* Mobile Date-Grouped Cards */}
+        <div className="space-y-4 md:hidden">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <Card key={i}>
+                <CardContent className="p-4">
+                  <Skeleton className="h-12 w-full" />
+                </CardContent>
+              </Card>
+            ))
+          ) : groupedMobile.length === 0 ? (
+            <Card>
+              <CardContent className="p-8 text-center text-sm text-muted-foreground">
+                No transactions match your current filters.
               </CardContent>
             </Card>
-          ))
-        ) : groupedMobile.length === 0 ? (
-          <Card>
-            <CardContent className="p-8 text-center text-sm text-muted-foreground">
-              No transactions match your current filters.
-            </CardContent>
-          </Card>
-        ) : (
-          groupedMobile.map((group) => (
-            <div key={group.dateLabel} className="space-y-2">
-              <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {group.dateLabel}
-              </div>
-              <Card className="overflow-hidden p-1.5">
-                {group.items.map((tx) => {
-                  const isCredit = tx.type === 'CREDIT';
-                  return (
-                    <button
-                      key={tx.id}
-                      type="button"
-                      onClick={() => setSelectedTx(tx)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-secondary/60"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <MerchantAvatar name={tx.description} />
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold">{tx.description}</div>
-                          <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {tx.category_name || 'Uncategorized'} · {tx.bank_name}
+          ) : (
+            groupedMobile.map((group) => (
+              <div key={group.dateLabel} className="space-y-2">
+                <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {group.dateLabel}
+                </div>
+                <Card className="overflow-hidden p-1.5">
+                  {group.items.map((tx) => {
+                    const isCredit = tx.type === 'CREDIT';
+                    return (
+                      <button
+                        key={tx.id}
+                        type="button"
+                        onClick={() => setSelectedTx(tx)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-secondary/60"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <MerchantAvatar name={tx.description} />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold">{tx.description}</div>
+                            <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {tx.category_name || 'Uncategorized'} · {tx.bank_name}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <Amount
-                        value={tx.amount}
-                        showSign={isCredit}
-                        className={`shrink-0 text-[15px] ${isCredit ? 'text-income' : 'text-foreground'}`}
-                      />
-                    </button>
-                  );
-                })}
-              </Card>
-            </div>
-          ))
-        )}
-      </div>
-
-      {/* Pagination */}
-      <div className="flex items-center justify-between border-t pt-4 text-xs text-muted-foreground">
-        <span className="tabular-nums">
-          Page {currentPage} of {totalPages} · {pagination.total} total
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={filters.offset === 0 || loading}
-            onClick={() =>
-              setFilters((prev) => ({
-                ...prev,
-                offset: Math.max(0, prev.offset - prev.limit),
-              }))
-            }
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Prev
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!pagination.hasMore || loading}
-            onClick={() =>
-              setFilters((prev) => ({ ...prev, offset: prev.offset + prev.limit }))
-            }
-          >
-            Next
-            <ChevronRight className="h-4 w-4" />
-          </Button>
+                        <Amount
+                          value={tx.amount}
+                          showSign={isCredit}
+                          className={`shrink-0 text-[15px] ${isCredit ? 'text-[#08723d] dark:text-income' : 'text-foreground'}`}
+                        />
+                      </button>
+                    );
+                  })}
+                </Card>
+              </div>
+            ))
+          )}
         </div>
+
+        {/* Pagination */}
+        {pagination && (
+          <div className="flex items-center justify-between border-t pt-4 text-xs text-muted-foreground">
+            <span className="tabular-nums">
+              Page {currentPage} of {totalPages} · {pagination.total} total
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={filters.offset === 0 || loading}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    offset: Math.max(0, prev.offset - prev.limit),
+                  }))
+                }
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!pagination.hasMore || loading}
+                onClick={() =>
+                  setFilters((prev) => ({ ...prev, offset: prev.offset + prev.limit }))
+                }
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Transaction Detail Sheet */}
       <Sheet open={Boolean(selectedTx)} onOpenChange={(open) => !open && setSelectedTx(null)}>
-        <SheetContent>
+        <SheetContent className="overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
           {selectedTx && (
             <>
               <SheetHeader>
@@ -736,33 +748,33 @@ function Transactions() {
                   <div className="mt-3 line-clamp-2 text-sm font-semibold">{selectedTx.description}</div>
                   <div
                     className={`mt-2 text-4xl ${
-                      selectedTx.type === 'CREDIT' ? 'text-income' : 'text-foreground'
+                      selectedTx.type === 'CREDIT' ? 'text-[#08723d] dark:text-income' : 'text-foreground'
                     }`}
                   >
                     <Amount value={selectedTx.amount} showSign={selectedTx.type === 'CREDIT'} />
                   </div>
-                  <div className="mt-2 text-xs text-muted-foreground">
+                  <div className="mt-2 text-xs text-foreground/75 dark:text-muted-foreground">
                     {selectedTx.type === 'CREDIT' ? 'Received' : 'Paid'} · {selectedTx.bank_name}
                   </div>
                 </div>
 
                 <div className="space-y-3 text-sm">
-                  <div className="flex justify-between gap-4 border-b pb-2">
+                  <div className="flex justify-between gap-4 border-b pb-2 [&>span:first-child]:shrink-0">
                     <span className="text-muted-foreground">Description</span>
-                    <span className="font-medium text-right">{selectedTx.description}</span>
+                    <span className="min-w-0 font-medium text-right">{selectedTx.description}</span>
                   </div>
-                  <div className="flex justify-between gap-4 border-b pb-2">
+                  <div className="flex justify-between gap-4 border-b pb-2 [&>span:first-child]:shrink-0">
                     <span className="text-muted-foreground">Bank</span>
                     <span className="font-medium">{selectedTx.bank_name}</span>
                   </div>
                   {selectedTx.account_number_masked && (
-                    <div className="flex justify-between gap-4 border-b pb-2">
+                    <div className="flex justify-between gap-4 border-b pb-2 [&>span:first-child]:shrink-0">
                       <span className="text-muted-foreground">Account / Card</span>
                       <span className="font-mono">{selectedTx.account_number_masked}</span>
                     </div>
                   )}
                   {selectedTx.balance_after != null && (
-                    <div className="flex justify-between gap-4 border-b pb-2">
+                    <div className="flex justify-between gap-4 border-b pb-2 [&>span:first-child]:shrink-0">
                       <span className="text-muted-foreground">Balance After</span>
                       <span className="font-medium tabular-nums">
                         {formatINR(selectedTx.balance_after)}
@@ -772,12 +784,12 @@ function Transactions() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Category</Label>
+                  <Label htmlFor="detail-category">Category</Label>
                   <Select
                     value={selectedTx.category_id ? String(selectedTx.category_id) : ''}
                     onValueChange={(val) => handleCategoryUpdate(selectedTx.id, val)}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="detail-category">
                       <SelectValue placeholder={selectedTx.category_name || 'Uncategorized'} />
                     </SelectTrigger>
                     <SelectContent>
@@ -805,7 +817,7 @@ function SummaryTile({
   signed,
 }: {
   label: string;
-  value: number;
+  value: number | null | undefined;
   tone: 'in' | 'out';
   signed?: boolean;
 }) {
@@ -816,7 +828,7 @@ function SummaryTile({
         {label}
       </div>
       <div className="mt-1 truncate font-display text-base font-bold tabular-nums sm:text-xl">
-        {formatINR(value, { compact: true, showSign: signed })}
+        {value == null ? <Skeleton className="h-6 w-full" /> : formatINR(value, { compact: true, showSign: signed })}
       </div>
     </div>
   );

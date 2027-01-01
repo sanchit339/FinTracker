@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BrainCircuit, Lightbulb, Play, RefreshCw, Sparkles } from '@/components/icons/lucide-compat';
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useApiQuery } from '@/lib/use-api-query';
 import { formatINR } from '@/lib/format';
 
 const isInsightsEnabled =
@@ -56,52 +57,32 @@ interface InsightsStatus {
   latestRun?: { trigger_source?: string };
 }
 
+function readSnapshot(value: SnapshotData) {
+  if (typeof value.available !== 'boolean' || (value.available &&
+    (!value.summary || !Array.isArray(value.patterns) || !Array.isArray(value.clusters)))) {
+    throw new Error('Invalid insights snapshot');
+  }
+  return value;
+}
+
+function readStatus(value: InsightsStatus) {
+  return value;
+}
+
 function Insights() {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
-  const [snapshot, setSnapshot] = useState<SnapshotData | null>(null);
-  const [status, setStatus] = useState<InsightsStatus | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [running, setRunning] = useState<boolean>(false);
-  const [error, setError] = useState<string>('');
-
-  useEffect(() => {
-    fetchInsights();
-  }, [selectedMonth]);
-
-  const fetchInsights = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const token = localStorage.getItem('token');
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const [statusResponse, snapshotResponse] = await Promise.all([
-        fetch('/api/insights/status', { headers }),
-        fetch(`/api/insights/snapshot?month=${selectedMonth}`, { headers }),
-      ]);
-
-      if (statusResponse.ok) {
-        setStatus(await statusResponse.json());
-      }
-
-      if (snapshotResponse.ok) {
-        const snapshotData = await snapshotResponse.json();
-        setSnapshot(snapshotData.available ? snapshotData : null);
-      } else if (snapshotResponse.status === 404) {
-        setSnapshot(null);
-      } else {
-        const err = await snapshotResponse.json().catch(() => ({}));
-        setError(err.error || 'Failed to load insights snapshot');
-      }
-    } catch {
-      setError('Unable to fetch insights right now. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const statusQuery = useApiQuery('/api/insights/status', readStatus);
+  const snapshotQuery = useApiQuery(
+    `/api/insights/snapshot?month=${encodeURIComponent(selectedMonth)}`,
+    readSnapshot,
+  );
+  const snapshot = snapshotQuery.data?.available ? snapshotQuery.data : null;
+  const status = statusQuery.data;
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
   const runInsights = async (forceClusterRebuild = false) => {
     try {
@@ -123,7 +104,8 @@ function Insights() {
       }
 
       toast.success('Insights updated');
-      await fetchInsights();
+      snapshotQuery.reload();
+      statusQuery.reload();
     } catch (runError: any) {
       const msg = runError.message || 'Failed to run insights computation';
       setError(msg);
@@ -189,8 +171,13 @@ function Insights() {
         <div className="flex flex-wrap items-center gap-2">
           <Input
             type="month"
+            aria-label="Insights month"
+            disabled={running}
             value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
+            onChange={(e) => {
+              setError('');
+              setSelectedMonth(e.target.value);
+            }}
             className="w-[165px]"
           />
           <Button onClick={() => runInsights(false)} disabled={running}>
@@ -209,7 +196,18 @@ function Insights() {
         </Alert>
       )}
 
-      {loading ? (
+      {statusQuery.failed && (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load analysis status.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={statusQuery.reload}>Retry</Button>
+        </Alert>
+      )}
+      {snapshotQuery.failed ? (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load spending insights.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={snapshotQuery.reload}>Retry</Button>
+        </Alert>
+      ) : snapshotQuery.loading ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Card key={i}>

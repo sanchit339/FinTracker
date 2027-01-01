@@ -1,5 +1,5 @@
-import { useState, ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useLayoutEffect, useRef, useState, ReactNode } from 'react';
+import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -31,6 +31,16 @@ interface NavItem {
 
 export function AppShell({ onLogout, children }: AppShellProps) {
   const location = useLocation();
+  const navigation = useNavigationType();
+  const main = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    // Leave Back/Forward scroll restoration to the browser.
+    if (navigation === 'POP') return;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    main.current?.scrollTo({ top: 0, behavior: 'instant' });
+    main.current?.focus({ preventScroll: true });
+  }, [location.pathname, navigation]);
   const { theme, toggleTheme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -55,6 +65,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
         <Link
           key={item.path}
           to={item.path}
+          aria-label={item.label}
           aria-current={active ? 'page' : undefined}
           title={compact ? item.label : undefined}
           onClick={onNavigate}
@@ -81,7 +92,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
         )}
       >
         <div className={cn('flex items-center gap-2 px-4 py-5', collapsed && 'justify-center px-2')}>
-          <Link to="/" className="flex min-w-0 items-center gap-2 font-semibold">
+          <Link to="/" aria-label="FinTrack" className="flex min-w-0 items-center gap-2 font-semibold">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-white">
               <Wallet className="h-4 w-4" />
             </span>
@@ -117,6 +128,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
           <Button
             variant="ghost"
             onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
             className={cn(
               'w-full justify-start gap-2.5 text-muted-foreground hover:bg-secondary hover:text-foreground',
               collapsed && 'justify-center px-2'
@@ -128,6 +140,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
           <Button
             variant="ghost"
             onClick={onLogout}
+            aria-label="Sign Out"
             className={cn(
               'w-full justify-start gap-2.5 text-muted-foreground hover:bg-secondary hover:text-rose-600',
               collapsed && 'justify-center px-2'
@@ -185,7 +198,7 @@ export function AppShell({ onLogout, children }: AppShellProps) {
           </Button>
         </header>
 
-        <main className="min-w-0 flex-1 overflow-y-auto pb-28 lg:pb-10">
+        <main ref={main} tabIndex={-1} className="min-w-0 flex-1 outline-none overflow-y-auto pb-28 lg:pb-10">
           <div className="mx-auto w-full max-w-6xl px-4 py-3 sm:px-6 lg:px-10 lg:py-9">{children}</div>
         </main>
       </div>
@@ -195,8 +208,12 @@ export function AppShell({ onLogout, children }: AppShellProps) {
         className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-safe lg:hidden"
       >
         <div
-          className="pointer-events-auto mx-auto mb-2 grid h-16 max-w-md gap-1 rounded-full border border-border bg-card/90 p-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl dark:shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
-          style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+          className={cn(
+            'pointer-events-auto mx-auto mb-2 grid h-16 max-w-md gap-1 rounded-full border border-border bg-card/90 p-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl dark:shadow-[0_8px_30px_rgba(0,0,0,0.5)]',
+            navItems.length === 5
+              ? 'grid-cols-5 max-[400px]:grid-cols-[1.1fr_1.3fr_1fr_.9fr_.95fr] max-[400px]:gap-0'
+              : 'grid-cols-4'
+          )}
         >
           {navItems.map((item) => {
             const active = location.pathname === item.path;
