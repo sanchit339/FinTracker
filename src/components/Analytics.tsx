@@ -195,7 +195,7 @@ const cashFlowChartConfig: ChartConfig = {
 const cardChartConfig: ChartConfig = {
   spend: { label: 'Spend', color: 'var(--chart-2)' },
   repayments: { label: 'Repayments', color: 'var(--chart-1)' },
-  outstanding: { label: 'Outstanding', color: 'var(--chart-3)' },
+  outstanding: { label: 'Period net', color: 'var(--chart-3)' },
 };
 
 const dailyChartConfig: ChartConfig = {
@@ -558,6 +558,59 @@ function Analytics() {
           </>
         ) : null}
 
+        {!error && !loading && cardSummary.length > 0 && (
+          <Card className="min-w-0 max-w-full">
+            <CardHeader>
+              <CardTitle className="text-base">Card spend and repayments</CardTitle>
+              <CardDescription>
+                Period net is tracked spend minus repayments for the selected period. A negative value
+                means repayments exceeded tracked spend. Opening balances are excluded, so this does
+                not show your statement balance.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid min-w-0 grid-cols-1 gap-4">
+              <div role="region" aria-label="Card activity chart" tabIndex={0} className="min-w-0 overflow-x-auto">
+                <ChartContainer config={cardChartConfig} className="h-[240px]" style={{ minWidth: Math.max(320, 64 + 140 * cardSummary.length) }}>
+                  <BarChart data={cardSummary} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                    <XAxis dataKey="card" tickLine={false} axisLine={false} fontSize={11} interval={0} />
+                    <YAxis tickFormatter={formatAxisRupee} tickLine={false} axisLine={false} width={56} fontSize={12} />
+                    <ChartTooltip content={<ChartTooltipContent valueFormatter={(v) => formatINR(v)} />} />
+                    <Legend />
+                    <Bar dataKey="spend" name="Spend" fill="var(--chart-2)" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="repayments" name="Repayments" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="outstanding" name="Period net" fill="var(--chart-3)" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ChartContainer>
+              </div>
+              <div role="region" aria-label="Card activity table" tabIndex={0} className="min-w-0 overflow-x-auto">
+                <table className="w-full whitespace-nowrap text-xs">
+                  <thead>
+                    <tr className="text-left text-muted-foreground">
+                      <th className="py-1 pr-2 font-medium">Card</th>
+                      <th className="py-1 px-2 text-right font-medium">Spend</th>
+                      <th className="py-1 px-2 text-right font-medium">Repayments</th>
+                      <th className="py-1 pl-2 text-right font-medium">Period net</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cardSummary.map((row) => (
+                      <tr key={row.card} className="border-t">
+                        <td className="py-1.5 pr-2 font-medium whitespace-nowrap">{row.card}</td>
+                        <td className="py-1.5 px-2 text-right tabular-nums">{formatINR(row.spend)}</td>
+                        <td className="py-1.5 px-2 text-right tabular-nums">{formatINR(row.repayments)}</td>
+                        <td className="py-1.5 pl-2 text-right tabular-nums">
+                          {formatINR(row.outstanding)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Category Breakdown + Fixed vs Variable Split */}
         {!error && !loading && activeCategories.length > 0 && (
           <div className="grid gap-4 lg:grid-cols-2">
@@ -609,60 +662,11 @@ function Analytics() {
                 {repayments && (
                   <div className="sm:col-span-2 rounded-lg border bg-muted/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-medium">
-                      Credit card repayments: {formatINR(repayments.total)} (not counted in spending)
+                      Credit card repayments: {formatINR(repayments.total)} from bank debits (not counted in spending)
                     </span>
                     <span className="text-muted-foreground">
                       {repayments.count} {repayments.count === 1 ? 'payment' : 'payments'} · Credit Card Bill
                     </span>
-                  </div>
-                )}
-                {cardSummary.length > 0 && (
-                  <div className="sm:col-span-2 space-y-3">
-                    <div>
-                      <div className="text-sm font-medium">Card spend, repayments and outstanding</div>
-                      <p className="text-xs text-muted-foreground">
-                        Outstanding is spend minus repayments from tracked transactions, not the bank statement balance. A negative amount means the card was overpaid.
-                      </p>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <ChartContainer config={cardChartConfig} className="h-[240px] min-w-[280px]">
-                        <BarChart data={cardSummary} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                          <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                          <XAxis dataKey="card" tickLine={false} axisLine={false} fontSize={11} interval={0} />
-                          <YAxis tickFormatter={formatAxisRupee} tickLine={false} axisLine={false} width={56} fontSize={12} />
-                          <ChartTooltip content={<ChartTooltipContent valueFormatter={(v) => formatINR(v)} />} />
-                          <Legend />
-                          <Bar dataKey="spend" name="Spend" fill="var(--chart-2)" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="repayments" name="Repayments" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="outstanding" name="Outstanding" fill="var(--chart-3)" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ChartContainer>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="text-left text-muted-foreground">
-                            <th className="py-1 pr-2 font-medium">Card</th>
-                            <th className="py-1 px-2 text-right font-medium">Spend</th>
-                            <th className="py-1 px-2 text-right font-medium">Repayments</th>
-                            <th className="py-1 pl-2 text-right font-medium">Outstanding</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {cardSummary.map((row) => (
-                            <tr key={row.card} className="border-t">
-                              <td className="py-1.5 pr-2 font-medium whitespace-nowrap">{row.card}</td>
-                              <td className="py-1.5 px-2 text-right tabular-nums">{formatINR(row.spend)}</td>
-                              <td className="py-1.5 px-2 text-right tabular-nums">{formatINR(row.repayments)}</td>
-                              <td className="py-1.5 pl-2 text-right tabular-nums">
-                                {formatINR(row.outstanding)}
-                                {row.outstanding < 0 ? ' overpaid' : ''}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
                   </div>
                 )}
               </CardContent>
