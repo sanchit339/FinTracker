@@ -63,6 +63,20 @@ export const gmailConfig: GmailConfig = {
             extraQueries: [
                 '((from:aubank.in OR from:au.bank.in) (subject:"AU Bank Credit Card Transaction Alert" OR subject:"AU Bank Credit Card Payment Alert"))'
             ]
+        },
+        // Payment confirmations and bill-due mail. These are stored separately
+        // and never inserted as transactions.
+        'Card confirmations': {
+            from: [
+                'billreminder@kiwiclub.co.in',
+                'protect@cred.club',
+                'from@cred.club'
+            ],
+            subject: [],
+            extraQueries: [
+                'from:kiwiclub.co.in',
+                'from:cred.club'
+            ]
         }
     },
 

@@ -2,6 +2,7 @@ import pool from '../config/database.js';
 import gmailService from './gmailService.js';
 import emailParser from './emailParser.js';
 import { CREDIT_CARD_REPAYMENT_CATEGORY, isCreditCardRepayment, isPurchase, isIncomingOrRefund } from './creditCardRepayment.js';
+import { ingestConfirmationEmails, isMissingConfirmationTable } from './cardPaymentConfirmationStore.js';
 
 class SyncService {
     private async getRefreshToken(userId: number): Promise<string> {
@@ -61,6 +62,24 @@ class SyncService {
         }
     }
 
+
+    // Store Kiwi/CRED confirmations. Never creates transactions.
+    // A missing table (migration not applied yet) is ignored so bank sync still works.
+    private async syncConfirmations(userId: number, sinceDate: Date, untilDate: Date | null = null) {
+        try {
+            const emails = await gmailService.fetchConfirmationEmails(sinceDate, 500, untilDate);
+            const result = await ingestConfirmationEmails(userId, emails);
+            console.log('Card confirmations found ' + emails.length + ', stored ' + result.stored);
+            return { confirmationsFound: emails.length, confirmationsStored: result.stored, confirmationsParsed: result.parsed };
+        } catch (error: any) {
+            if (isMissingConfirmationTable(error)) {
+                console.warn('card_payment_confirmations table is missing; skip confirmation ingestion');
+                return { confirmationsFound: 0, confirmationsStored: 0, confirmationsParsed: 0 };
+            }
+            throw error;
+        }
+    }
+
     /**
      * Sync Gmail emails for a user
      * @param {number} userId - User ID
@@ -98,6 +117,7 @@ class SyncService {
 
             // Parse and store transactions
             const results = await this.processEmails(emails, userId);
+            const confirmations = await this.syncConfirmations(userId, searchAfterDate);
 
             // Update last sync time to NOW (important for incremental sync)
             const syncTime = new Date();
@@ -111,6 +131,7 @@ class SyncService {
                 emailsProcessed: emails.length,
                 transactionsAdded: results.transactionsAdded,
                 accountsCreated: results.accountsCreated,
+                confirmationsStored: confirmations.confirmationsStored,
                 isFirstSync: isFirstSync,
                 lastSyncTime: syncTime.toISOString(),
                 errors: results.errors.length > 0 ? results.errors : undefined
@@ -137,7 +158,7 @@ class SyncService {
         userId: number,
         sinceDate: Date,
         options: {
-            mode?: 'salary' | 'all' | 'au' | 'hdfc';
+            mode?: 'salary' | 'all' | 'au' | 'hdfc' | 'confirmations';
             maxResults?: number;
             untilDate?: Date | null;
         } = {}
@@ -154,6 +175,25 @@ class SyncService {
                 (untilDate ? ` until ${untilDate.toISOString()}` : '')
             );
 
+            if (mode === 'confirmations') {
+                const confirmations = await this.syncConfirmations(userId, sinceDate, untilDate);
+                const syncTime = new Date();
+                await this.markSyncSuccess(userId, syncTime);
+                return {
+                    success: true,
+                    mode,
+                    since: sinceDate.toISOString(),
+                    until: untilDate ? untilDate.toISOString() : null,
+                    emailsFound: confirmations.confirmationsFound,
+                    emailsProcessed: confirmations.confirmationsFound,
+                    transactionsAdded: 0,
+                    accountsCreated: 0,
+                    confirmationsStored: confirmations.confirmationsStored,
+                    confirmationsParsed: confirmations.confirmationsParsed,
+                    lastSyncTime: syncTime.toISOString()
+                };
+            }
+
             const emails =
                 mode === 'salary'
                     ? await gmailService.fetchSalaryDepositEmails(sinceDate, maxResults, untilDate)
@@ -168,6 +208,9 @@ class SyncService {
             console.log(`📧 Backfill found ${emails.length} emails`);
 
             const results = await this.processEmails(emails, userId);
+            const confirmations = mode === 'all'
+                ? await this.syncConfirmations(userId, sinceDate, untilDate)
+                : { confirmationsFound: 0, confirmationsStored: 0, confirmationsParsed: 0 };
 
             // Keep incremental cursor current so normal sync still works
             const syncTime = new Date();
@@ -182,6 +225,7 @@ class SyncService {
                 emailsProcessed: emails.length,
                 transactionsAdded: results.transactionsAdded,
                 accountsCreated: results.accountsCreated,
+                confirmationsStored: confirmations.confirmationsStored,
                 lastSyncTime: syncTime.toISOString(),
                 errors: results.errors.length > 0 ? results.errors : undefined
             };

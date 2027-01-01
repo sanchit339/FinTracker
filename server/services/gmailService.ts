@@ -151,7 +151,9 @@ class GmailService {
     // Every configured bank sender (HDFC alerts + AU).
     private buildTransactionFromQuery(): string {
         const senderClauses: string[] = [];
-        for (const filters of Object.values(gmailConfig.bankEmailFilters || {})) {
+        for (const [bank, filters] of Object.entries(gmailConfig.bankEmailFilters || {})) {
+            // Confirmation mail is fetched separately and is not a bank transaction.
+            if (bank === 'Card confirmations') continue;
             const fromList = Array.isArray(filters?.from) ? filters.from.filter(Boolean) : [];
             for (const sender of fromList) {
                 senderClauses.push(`from:${sender}`);
@@ -272,6 +274,24 @@ class GmailService {
             }
             throw this.formatGmailError(error, 'Failed to fetch emails from Gmail');
         }
+    }
+
+    // Kiwi and CRED confirmation / bill-due mail. Not bank transaction alerts.
+    buildConfirmationQuery(): string {
+        const filters = gmailConfig.bankEmailFilters?.['Card confirmations'];
+        const fromList = Array.isArray(filters?.from) ? filters.from.filter(Boolean) : [];
+        const extra = Array.isArray(filters?.extraQueries) ? filters.extraQueries.filter(Boolean) : [];
+        const clauses = [...fromList.map(sender => 'from:' + sender), ...extra];
+        return clauses.length > 0 ? '(' + [...new Set(clauses)].join(' OR ') + ')' : 'from:kiwiclub.co.in';
+    }
+
+    async fetchConfirmationEmails(
+        sinceDate: Date | string,
+        maxResults: number = 500,
+        untilDate?: Date | string | null
+    ): Promise<any[]> {
+        const query = this.buildConfirmationQuery() + ' ' + this.buildDateRangeQuery(sinceDate, untilDate);
+        return this.fetchEmailsByQuery(query, maxResults);
     }
 
     // Fetch emails since a specific date (optional until date for month windows).

@@ -104,7 +104,19 @@ async function loadCardSummary(userId: number, start?: string, endExclusive?: st
         `,
         [userId]
     );
-    return buildCardSummary(result.rows, start && endExclusive ? { start, endExclusive } : undefined);
+    let confirmations: any[] = [];
+    try {
+        const conf = await pool.query(
+            `SELECT id, provider, kind, amount, card_bank, last4, paid_at, reference
+             FROM card_payment_confirmations
+             WHERE user_id = $1`,
+            [userId]
+        );
+        confirmations = conf.rows;
+    } catch (error: any) {
+        if (error?.code !== '42P01') throw error;
+    }
+    return buildCardSummary(result.rows, start && endExclusive ? { start, endExclusive } : undefined, confirmations);
 }
 
 // Show repayments separately, like investments, without including them in spending.

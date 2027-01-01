@@ -10,6 +10,24 @@ export const REPAYMENT_MATCH_WINDOW_MS = 15 * 60 * 1000;
 
 export const UNASSIGNED_CARD = 'Unassigned card';
 
+export interface CardConfirmation {
+    id: number;
+    provider: string | null;
+    kind: string | null;
+    amount: number | string | null;
+    card_bank: string | null;
+    last4: string | null;
+    paid_at: Date | string | null;
+    reference: string | null;
+}
+
+// Small fee differences between the bank debit and the amount credited to the card
+// are treated as the same payment when the two records are only seconds apart.
+export const REPAYMENT_FEE_TOLERANCE = 50;
+export const NEAR_EQUAL_WINDOW_MS = 2 * 60 * 1000;
+export const CONFIRMATION_MATCH_WINDOW_MS = 30 * 60 * 1000;
+
+
 export interface CardTransaction {
     id: number;
     type: string;
@@ -140,7 +158,7 @@ function inPeriod(t: CardTransaction, period?: CardSummaryPeriod): boolean {
         time < new Date(period.endExclusive + 'T00:00:00').getTime();
 }
 
-export function buildCardSummary(allRows: CardTransaction[], period?: CardSummaryPeriod): CardSummaryRow[] {
+export function buildCardSummary(allRows: CardTransaction[], period?: CardSummaryPeriod, confirmations: CardConfirmation[] = []): CardSummaryRow[] {
     // Last 4 digits known for each card-issuing bank, from any of its alerts.
     const knownLast4 = new Map<string, Set<string>>();
     const remember = (bank: string, last4: string | null) => {
@@ -155,6 +173,9 @@ export function buildCardSummary(allRows: CardTransaction[], period?: CardSummar
         if (t.bank_name === 'AU Bank') remember('AU', last4Of(t.account_number_masked));
         const purchase = hdfcCardPurchase(t);
         if (purchase) remember(purchase.bank, purchase.last4);
+    }
+    for (const c of confirmations) {
+        if (c.card_bank) remember(bankLabel(c.card_bank), c.last4);
     }
 
     const resolve = (card: CardRef): CardRef => {
@@ -202,20 +223,57 @@ export function buildCardSummary(allRows: CardTransaction[], period?: CardSummar
 
     const cardSide = allRows.filter(isCardSideRepaymentRow);
     const bankSide = allRows.filter(isBankSideRepaymentRow);
-    const usedBank = new Set<number>();
+    const payments = confirmations.filter(c => (c.kind || 'payment') === 'payment' && c.amount != null && c.paid_at);
 
-    for (const credit of cardSide) {
-        let best: CardTransaction | null = null;
+    const usedBank = new Set<number>();
+    const usedConfirm = new Set<number>();
+    const debitConfirmation = new Map<number, CardConfirmation>();
+
+    for (const debit of bankSide) {
+        let best: CardConfirmation | null = null;
+        let bestDiff = Infinity;
         let bestGap = Infinity;
-        for (const debit of bankSide) {
-            if (usedBank.has(debit.id) || cents(debit) !== cents(credit)) continue;
-            const gap = Math.abs(timeOf(debit) - timeOf(credit));
-            if (gap <= REPAYMENT_MATCH_WINDOW_MS && gap < bestGap) {
-                best = debit;
+        for (const conf of payments) {
+            if (usedConfirm.has(conf.id)) continue;
+            const gap = Math.abs(new Date(conf.paid_at as string).getTime() - timeOf(debit));
+            if (gap > CONFIRMATION_MATCH_WINDOW_MS) continue;
+            const diff = Math.abs(Number(conf.amount) - Number(debit.amount));
+            const ref = (conf.reference || '').trim();
+            const refHit = ref.length >= 6 && text(debit).toUpperCase().includes(ref.toUpperCase());
+            if (!refHit && diff > REPAYMENT_FEE_TOLERANCE) continue;
+            if (diff < bestDiff || (diff === bestDiff && gap < bestGap)) {
+                best = conf;
+                bestDiff = diff;
                 bestGap = gap;
             }
         }
-        if (best) usedBank.add(best.id);
+        if (best) {
+            usedConfirm.add(best.id);
+            debitConfirmation.set(debit.id, best);
+        }
+    }
+
+    const debitCardCredit = new Map<number, CardTransaction>();
+    for (const credit of cardSide) {
+        let best: CardTransaction | null = null;
+        let bestScore = Infinity;
+        for (const debit of bankSide) {
+            if (usedBank.has(debit.id)) continue;
+            const gap = Math.abs(timeOf(debit) - timeOf(credit));
+            const diff = Math.abs(Number(debit.amount) - Number(credit.amount));
+            const exact = cents(debit) === cents(credit) && gap <= REPAYMENT_MATCH_WINDOW_MS;
+            const near = diff <= REPAYMENT_FEE_TOLERANCE && gap <= NEAR_EQUAL_WINDOW_MS;
+            if (!exact && !near) continue;
+            const score = diff * 1_000_000 + gap;
+            if (score < bestScore) {
+                best = debit;
+                bestScore = score;
+            }
+        }
+        if (best) {
+            usedBank.add(best.id);
+            debitCardCredit.set(best.id, credit);
+        }
         if (!inPeriod(credit, period)) continue;
         const row = bucket(resolve(auCard(credit)));
         row.repayments += Number(credit.amount);
@@ -224,9 +282,17 @@ export function buildCardSummary(allRows: CardTransaction[], period?: CardSummar
 
     for (const debit of bankSide) {
         if (usedBank.has(debit.id) || !inPeriod(debit, period)) continue;
-        const named = cardNamedInText(text(debit));
-        const row = bucket(named ? resolve(named) : null);
-        row.repayments += Number(debit.amount);
+        const conf = debitConfirmation.get(debit.id);
+        let card: CardRef | null = null;
+        if (conf?.card_bank) {
+            card = resolve({ bank: bankLabel(conf.card_bank), last4: conf.last4 || null });
+        } else {
+            const named = cardNamedInText(text(debit));
+            card = named ? resolve(named) : null;
+        }
+        const row = bucket(card);
+        const amount = conf?.amount != null ? Number(conf.amount) : Number(debit.amount);
+        row.repayments += amount;
         row.repaymentCount += 1;
     }
 

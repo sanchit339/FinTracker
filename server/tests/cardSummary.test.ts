@@ -76,7 +76,7 @@ test('a bank debit and the matching AU payment alert are counted once', () => {
     assert.equal(summary.some(r => r.card === UNASSIGNED_CARD), false);
 });
 
-test('nearby payments with different amounts are not treated as the same payment', () => {
+test('nearby payments with a small fee difference are treated as the same payment', () => {
     const summary = buildCardSummary([
         tx({
             type: 'DEBIT', amount: 12228.19, transaction_date: '2026-10-30T04:02:39',
@@ -89,7 +89,8 @@ test('nearby payments with different amounts are not treated as the same payment
         tx({ type: 'DEBIT', amount: 1, transaction_date: '2026-10-01T10:00:00', bank_name: 'AU Bank', account_number_masked: 'xx3150', description: 'Spent at UPI/SHOP' })
     ]);
     assert.equal(summary.find(r => r.card === 'AU ••3150')!.repayments, 12232.19);
-    assert.equal(summary.find(r => r.card === UNASSIGNED_CARD)!.repayments, 12228.19);
+    assert.equal(summary.find(r => r.card === 'AU ••3150')!.repaymentCount, 1);
+    assert.equal(summary.some(r => r.card === UNASSIGNED_CARD), false);
 });
 
 test('bank repayments that do not name a card stay unassigned', () => {
@@ -139,4 +140,78 @@ test('period filter keeps card identity from alerts outside the period', () => {
     assert.equal(summary[0].spend, 70);
     assert.equal(summary[0].repayments, 70);
     assert.equal(summary[0].outstanding, 0);
+});
+
+import { parseCardPaymentConfirmation } from '../services/cardPaymentConfirmation.js';
+import type { CardConfirmation } from '../services/cardSummary.js';
+
+test('Kiwi payment confirmation names the card bank but not the last 4 digits', () => {
+    const parsed = parseCardPaymentConfirmation({
+        from: 'Kiwi <billreminder@kiwiclub.co.in>',
+        subject: 'Yay! Your HDFC Bank Credit Card bill is paid',
+        body: 'Hi USER, Thank you for paying your bill! Your HDFC Bank Credit Card bill of ₹12989 has been successfully paid via Kiwi.',
+        receivedAt: '2026-12-05T07:13:40Z'
+    });
+    assert.equal(parsed?.provider, 'kiwi');
+    assert.equal(parsed?.kind, 'payment');
+    assert.equal(parsed?.amount, 12989);
+    assert.equal(parsed?.cardBank, 'HDFC');
+    assert.equal(parsed?.last4, null);
+});
+
+test('Kiwi bill-due email gives the card last 4 digits', () => {
+    const parsed = parseCardPaymentConfirmation({
+        from: 'Kiwi <billreminder@kiwiclub.co.in>',
+        subject: 'Your AXIS Bank Credit Card Bill is due on 02-01-2027',
+        body: 'The bill for your AXIS Bank Credit Card xxxx-6560 is here. Total amount due: ₹8435.74',
+        receivedAt: '2026-12-14T03:11:13Z'
+    });
+    assert.equal(parsed?.kind, 'bill_due');
+    assert.equal(parsed?.cardBank, 'Axis');
+    assert.equal(parsed?.last4, '6560');
+});
+
+test('CRED payment confirmation includes bank, last 4, amount and UTR', () => {
+    const parsed = parseCardPaymentConfirmation({
+        from: 'CRED <protect@cred.club>',
+        subject: 'your credit card bill payment was successful',
+        body: 'Your credit card payment was successful AU SMALL FINANCE BANK LIMITED •••• 3150 payment details amount paid ₹12,232.19 payment date Oct 30, 2026 Order ID: ORDER123 Payment Method: UPI UTR No.: UTRTEST123',
+        receivedAt: '2026-10-30T04:02:46Z'
+    });
+    assert.equal(parsed?.provider, 'cred');
+    assert.equal(parsed?.kind, 'payment');
+    assert.equal(parsed?.amount, 12232.19);
+    assert.equal(parsed?.cardBank, 'AU');
+    assert.equal(parsed?.last4, '3150');
+    assert.equal(parsed?.reference, 'UTRTEST123');
+});
+
+test('a confirmation assigns a GoKiwi debit and bill-due last4 labels Axis', () => {
+    const confirmations: CardConfirmation[] = [
+        { id: 1, provider: 'kiwi', kind: 'payment', amount: 12989, card_bank: 'HDFC', last4: null, paid_at: '2026-12-05T07:13:40', reference: null },
+        { id: 2, provider: 'kiwi', kind: 'bill_due', amount: null, card_bank: 'HDFC', last4: '9673', paid_at: '2026-12-19T08:37:42', reference: null },
+        { id: 3, provider: 'kiwi', kind: 'payment', amount: 7001.45, card_bank: 'Axis', last4: null, paid_at: '2026-11-30T16:00:15', reference: null },
+        { id: 4, provider: 'kiwi', kind: 'bill_due', amount: null, card_bank: 'Axis', last4: '6560', paid_at: '2026-12-14T03:11:13', reference: null }
+    ];
+    const summary = buildCardSummary([
+        tx({ type: 'DEBIT', amount: 12989, transaction_date: '2026-12-05T07:13:29', description: 'Payment to Gokiwi Tech Private Limited', ...repayment }),
+        tx({ type: 'DEBIT', amount: 7001.45, transaction_date: '2026-11-30T15:59:57', description: 'Payment to Gokiwi Tech Private Limited', ...repayment }),
+        tx({ type: 'DEBIT', amount: 6405.18, transaction_date: '2026-01-02T02:19:40', description: 'Payment to cred.club@axisb CRED Club', ...repayment })
+    ], undefined, confirmations);
+    assert.equal(summary.find(r => r.card === 'HDFC ••9673')!.repayments, 12989);
+    assert.equal(summary.find(r => r.card === 'Axis ••6560')!.repayments, 7001.45);
+    assert.equal(summary.find(r => r.card === 'Axis ••6560')!.spend, 0);
+    assert.equal(summary.find(r => r.card === UNASSIGNED_CARD)!.repayments, 6405.18);
+});
+
+test('a confirmation is not reused for two bank debits', () => {
+    const confirmations: CardConfirmation[] = [
+        { id: 1, provider: 'kiwi', kind: 'payment', amount: 1000, card_bank: 'HDFC', last4: '9673', paid_at: '2026-12-05T07:13:40', reference: null }
+    ];
+    const summary = buildCardSummary([
+        tx({ type: 'DEBIT', amount: 1000, transaction_date: '2026-12-05T07:13:29', description: 'Payment to Gokiwi', ...repayment }),
+        tx({ type: 'DEBIT', amount: 1000, transaction_date: '2026-12-05T07:14:10', description: 'Payment to Gokiwi', ...repayment })
+    ], undefined, confirmations);
+    assert.equal(summary.find(r => r.card === 'HDFC ••9673')!.repaymentCount, 1);
+    assert.equal(summary.find(r => r.card === UNASSIGNED_CARD)!.repaymentCount, 1);
 });

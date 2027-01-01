@@ -279,8 +279,8 @@ router.post('/sync-all', authenticateToken, async (req: Request, res: Response) 
 });
 
 // Backfill older emails.
-// mode 'au': AU Bank alerts only. mode 'hdfc': HDFC Bank alerts only. mode 'salary': HDFC salary/deposit alerts. mode 'all': every configured bank (HDFC + AU).
-// Body: { since?: 'YYYY-MM-DD', until?: 'YYYY-MM-DD', mode?: 'au' | 'hdfc' | 'salary' | 'all' }
+// mode 'au': AU Bank alerts only. mode 'hdfc': HDFC Bank alerts only. mode 'salary': HDFC salary/deposit alerts. mode 'all': every configured bank (HDFC + AU) plus Kiwi/CRED confirmations. mode 'confirmations': Kiwi/CRED payment confirmations and bill-due emails only, without creating transactions.
+// Body: { since?: 'YYYY-MM-DD', until?: 'YYYY-MM-DD', mode?: 'au' | 'hdfc' | 'salary' | 'all' | 'confirmations' }
 router.post('/sync-backfill', authenticateToken, async (req: Request, res: Response) => {
     try {
         const userId = req.user?.userId;
@@ -290,7 +290,7 @@ router.post('/sync-backfill', authenticateToken, async (req: Request, res: Respo
 
         const { since, until, mode } = req.body || {};
         const syncMode =
-            mode === 'all' || mode === 'salary' || mode === 'au' || mode === 'hdfc' ? mode : 'au';
+            mode === 'all' || mode === 'salary' || mode === 'au' || mode === 'hdfc' || mode === 'confirmations' ? mode : 'au';
 
         const parseDay = (value: unknown): Date | null => {
             if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
