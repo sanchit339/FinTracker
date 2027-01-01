@@ -215,3 +215,79 @@ test('a confirmation is not reused for two bank debits', () => {
     assert.equal(summary.find(r => r.card === 'HDFC ••9673')!.repaymentCount, 1);
     assert.equal(summary.find(r => r.card === UNASSIGNED_CARD)!.repaymentCount, 1);
 });
+
+const paidAt = '2026-12-03T10:00:00Z';
+function debit(description = 'CRED payment', amount = 1000) {
+    return tx({ type: 'DEBIT', amount, description, transaction_date: paidAt, ...repayment });
+}
+function auPayment(last4 = '2222') {
+    return tx({ type: 'CREDIT', bank_name: 'AU Bank', account_number_masked: 'xx' + last4,
+        amount: 1000, transaction_date: '2026-12-03T10:01:00Z', ...repayment });
+}
+function confirmation(card_bank: string, last4: string): CardConfirmation {
+    return { id: nextId++, provider: 'cred', kind: 'payment', amount: 1000,
+        card_bank, last4, paid_at: paidAt, reference: null };
+}
+
+test('CRED confirmation for another issuer keeps the bank debit independent of an AU credit', () => {
+    const rows = buildCardSummary([debit(), auPayment()], undefined, [confirmation('HDFC', '1111')]);
+    assert.deepEqual(rows.map(r => [r.card, r.repayments]), [['AU ••2222', 1000], ['HDFC ••1111', 1000]]);
+});
+
+test('named targets block both exact and fee-tolerant false matches', () => {
+    for (const amount of [1000, 1004]) {
+        const rows = buildCardSummary([debit('HDFC Bank Credit Card payment', amount), auPayment()]);
+        assert.deepEqual(rows.map(r => [r.bank, r.repayments]), [['AU', 1000], ['HDFC', amount]]);
+    }
+});
+
+test('different AU suffixes stay separate whether confirmed or explicitly named', () => {
+    const named = debit('Payment to AU Small Finance Bank credit card ending in xxxx-3333');
+    for (const rows of [
+        buildCardSummary([named, auPayment()]),
+        buildCardSummary([debit(), auPayment()], undefined, [confirmation('AU', '3333')])
+    ]) {
+        assert.deepEqual(rows.map(r => [r.last4, r.repayments]), [['2222', 1000], ['3333', 1000]]);
+    }
+});
+
+test('unique confirmed AU transfer is counted once even when funded by HDFC', () => {
+    const rows = buildCardSummary([debit(), auPayment()], undefined, [confirmation('AU', '2222')]);
+    assert.deepEqual(rows.map(r => [r.card, r.repayments, r.repaymentCount]), [['AU ••2222', 1000, 1]]);
+});
+
+test('ambiguous credits, debits and conflicting confirmations do not suppress a repayment', () => {
+    const cases = [
+        { txs: [debit(), auPayment(), auPayment('3333')], confirmations: [] },
+        { txs: [debit(), debit(), auPayment()], confirmations: [] },
+        { txs: [debit(), auPayment()], confirmations: [confirmation('AU', '2222'), confirmation('HDFC', '1111')] }
+    ];
+    for (const { txs, confirmations } of cases) {
+        for (const order of [txs, [...txs].reverse()]) {
+            const rows = buildCardSummary(order, undefined, confirmations);
+            assert.equal(rows.reduce((n, r) => n + r.repaymentCount, 0), txs.length);
+        }
+    }
+});
+
+test('a reference ties the confirmation to the correct debit regardless of input order', () => {
+    const rows = [debit(), debit('CRED payment UTRABC123'), auPayment()];
+    const conf = { ...confirmation('HDFC', '1111'), reference: 'UTRABC123' };
+    for (const order of [rows, [...rows].reverse()]) {
+        const result = buildCardSummary(order, undefined, [conf]);
+        assert.deepEqual(result.map(r => [r.bank, r.repayments]), [['AU', 1000], ['HDFC', 1000]]);
+    }
+});
+
+test('card-side repayment alone retains the negative period net without spend', () => {
+    const [row] = buildCardSummary([auPayment()], { start: '2026-12-01', endExclusive: '2027-01-01' });
+    assert.deepEqual([row.spend, row.repayments, row.outstanding], [0, 1000, -1000]);
+});
+
+test('a mismatched masked card number or conflicting reference blocks an AU merge', () => {
+    const masked = buildCardSummary([debit('Credit card ending in XX3333'), auPayment()]);
+    assert.equal(masked.reduce((n, row) => n + row.repayments, 0), 2000);
+    const conflict = buildCardSummary([debit('AU credit card UTRABC123'), auPayment()], undefined,
+        [{ ...confirmation('HDFC', '1111'), reference: 'UTRABC123' }]);
+    assert.equal(conflict.reduce((n, row) => n + row.repaymentCount, 0), 2);
+});
