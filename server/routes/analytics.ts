@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
-import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
+import { NON_REPAYMENT_SQL, REPAYMENT_SQL } from '../services/creditCardRepayment.js';
 
 const router = Router();
 
@@ -9,6 +9,8 @@ const NON_EXPENSE_FILTER = `(COALESCE(c.name, '') != 'Investment' AND ${NON_REPA
 const MONTH_KEY_RE = /^(\d{4})-(\d{2})$/;
 
 interface TotalsRow {
+    total_repayments: string | null;
+    repayment_count: string;
     total_income: string | null;
     total_expenses: string | null;
     income_count: string;
@@ -76,6 +78,22 @@ function parseMonthQuery(monthParam: unknown): CalendarMonthRange | null {
     return calendarMonthRange(year, month);
 }
 
+// Show repayments separately, like investments, without including them in spending.
+// Only debits are counted: AU card credits record the other side of the same payment.
+function appendRepaymentCategory<T>(categories: T[], repayments: { total: number; count: number }) {
+    if (repayments.count === 0) return categories;
+    return [
+        ...categories,
+        {
+            category: 'Credit Card Bill',
+            amount: repayments.total,
+            count: repayments.count,
+            percentage: 0,
+            excludedFromSpending: true
+        }
+    ];
+}
+
 // Get all-time / multi-month analytics overview
 router.get('/overview', async (req: Request, res: Response) => {
     try {
@@ -115,10 +133,26 @@ router.get('/overview', async (req: Request, res: Response) => {
             ORDER BY total_amount DESC
         `;
 
-        const [monthlyResult, categoryResult] = await Promise.all([
+        const overviewRepaymentQuery = `
+            SELECT
+                COALESCE(SUM(t.amount), 0) as total_repayments,
+                COUNT(t.id) as repayment_count
+            FROM transactions t
+            LEFT JOIN categories c ON t.category_id = c.id
+            WHERE t.user_id = $1
+            AND t.type = 'DEBIT'
+            AND ${REPAYMENT_SQL}
+        `;
+
+        const [monthlyResult, categoryResult, repaymentResult] = await Promise.all([
             pool.query<MonthlyTrendRow>(monthlyQuery, [userId]),
-            pool.query<CategoryRow>(categoryQuery, [userId])
+            pool.query<CategoryRow>(categoryQuery, [userId]),
+            pool.query(overviewRepaymentQuery, [userId])
         ]);
+        const creditCardRepayments = {
+            total: parseFloat(repaymentResult.rows[0]?.total_repayments || '0'),
+            count: parseInt(repaymentResult.rows[0]?.repayment_count || '0', 10)
+        };
 
         const monthlyTrends = monthlyResult.rows.map((row) => {
             const income = parseFloat(row.total_income || '0');
@@ -201,7 +235,8 @@ router.get('/overview', async (req: Request, res: Response) => {
                 avgMonthlySavings
             },
             monthlyTrends,
-            categoryBreakdown,
+            categoryBreakdown: appendRepaymentCategory(categoryBreakdown, creditCardRepayments),
+            creditCardRepayments,
             mostSpentCategory,
             highlights: {
                 bestSavingsMonth,
@@ -249,7 +284,9 @@ router.get('/stats', async (req: Request, res: Response) => {
                 SUM(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN t.amount ELSE 0 END) as total_income,
                 SUM(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN t.amount ELSE 0 END) as total_expenses,
                 COUNT(CASE WHEN t.type = 'CREDIT' AND ${NON_REPAYMENT_SQL} THEN 1 END) as income_count,
-                COUNT(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN 1 END) as expense_count
+                COUNT(CASE WHEN t.type = 'DEBIT' AND ${NON_EXPENSE_FILTER} THEN 1 END) as expense_count,
+                COALESCE(SUM(CASE WHEN t.type = 'DEBIT' AND ${REPAYMENT_SQL} THEN t.amount ELSE 0 END), 0) as total_repayments,
+                COUNT(CASE WHEN t.type = 'DEBIT' AND ${REPAYMENT_SQL} THEN 1 END) as repayment_count
             FROM transactions t
             LEFT JOIN categories c ON t.category_id = c.id
             WHERE t.user_id = $1 
@@ -342,6 +379,10 @@ router.get('/stats', async (req: Request, res: Response) => {
         const mostSpentCategory = categoryBreakdown.length > 0 ? categoryBreakdown[0] : null;
         const totalInvested = parseFloat(investmentResult.rows[0]?.total_invested || '0');
         const investmentCount = parseInt(investmentResult.rows[0]?.investment_count || '0', 10);
+        const creditCardRepayments = {
+            total: parseFloat(totals?.total_repayments || '0'),
+            count: parseInt(totals?.repayment_count || '0', 10)
+        };
         const incomeCount = parseInt(totals?.income_count || '0', 10);
         const expenseCount = parseInt(totals?.expense_count || '0', 10);
 
@@ -386,7 +427,8 @@ router.get('/stats', async (req: Request, res: Response) => {
                 totalTransactions: incomeCount + expenseCount + investmentCount
             },
             mostSpentCategory,
-            categoryBreakdown,
+            categoryBreakdown: appendRepaymentCategory(categoryBreakdown, creditCardRepayments),
+            creditCardRepayments,
             topCategories,
             dailyPattern,
             dailySpending

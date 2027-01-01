@@ -97,6 +97,12 @@ interface CategoryBreakdownItem {
   amount: number | string;
   percentage: number;
   count: number;
+  excludedFromSpending?: boolean;
+}
+
+interface CreditCardRepayments {
+  total: number;
+  count: number;
 }
 
 interface DailySpendingItem {
@@ -106,6 +112,7 @@ interface DailySpendingItem {
 }
 
 interface AnalyticsData {
+  creditCardRepayments?: CreditCardRepayments;
   summary: AnalyticsSummary;
   mostSpentCategory: MostSpentCategory | null;
   categoryBreakdown: CategoryBreakdownItem[];
@@ -137,6 +144,7 @@ interface OverviewSummary {
 }
 
 interface OverviewData {
+  creditCardRepayments?: CreditCardRepayments;
   summary: OverviewSummary;
   monthlyTrends: MonthlyTrend[];
   categoryBreakdown: CategoryBreakdownItem[];
@@ -236,10 +244,15 @@ function Analytics() {
       ? overview?.categoryBreakdown || []
       : analytics?.categoryBreakdown || [];
 
+  // Repayments are listed separately, like investments, and stay out of spending charts.
+  const spendingCategories = activeCategories.filter((c) => !c.excludedFromSpending);
+  const repayments =
+    viewMode === 'overview' ? overview?.creditCardRepayments : analytics?.creditCardRepayments;
+
   const fixedVariable = useMemo(() => {
     let fixed = 0;
     let variable = 0;
-    for (const item of activeCategories) {
+    for (const item of spendingCategories) {
       const amt = categoryAmount(item.amount);
       if (FIXED_CATEGORIES.has(item.category)) fixed += amt;
       else variable += amt;
@@ -251,7 +264,7 @@ function Analytics() {
       fixedPct: total > 0 ? Math.round((fixed / total) * 100) : 0,
       variablePct: total > 0 ? Math.round((variable / total) * 100) : 0,
     };
-  }, [activeCategories]);
+  }, [spendingCategories]);
 
   return (
     <div className="space-y-6">
@@ -535,7 +548,7 @@ function Analytics() {
                 <ChartContainer config={{}} className="h-[220px]">
                   <PieChart>
                     <Pie
-                      data={activeCategories.map((c) => ({
+                      data={spendingCategories.map((c) => ({
                         name: c.category,
                         value: categoryAmount(c.amount),
                       }))}
@@ -545,7 +558,7 @@ function Analytics() {
                       outerRadius={82}
                       paddingAngle={2}
                     >
-                      {activeCategories.map((_, idx) => (
+                      {spendingCategories.map((_, idx) => (
                         <Cell key={idx} fill={CHART_PALETTE[idx % CHART_PALETTE.length]} />
                       ))}
                     </Pie>
@@ -556,7 +569,7 @@ function Analytics() {
                 </ChartContainer>
 
                 <div className="space-y-2.5">
-                  {activeCategories.slice(0, 6).map((cat, idx) => (
+                  {spendingCategories.slice(0, 6).map((cat, idx) => (
                     <div key={cat.category} className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
@@ -571,6 +584,16 @@ function Analytics() {
                     </div>
                   ))}
                 </div>
+                {repayments && (
+                  <div className="sm:col-span-2 rounded-lg border bg-muted/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium">
+                      Credit card repayments: {formatINR(repayments.total)} (not counted in spending)
+                    </span>
+                    <span className="text-muted-foreground">
+                      {repayments.count} {repayments.count === 1 ? 'payment' : 'payments'} · Credit Card Bill
+                    </span>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
