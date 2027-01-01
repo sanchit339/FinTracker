@@ -210,16 +210,52 @@ router.get('/categories', async (req: Request, res: Response) => {
         }
 
         const result = await pool.query(
-            `SELECT DISTINCT ON (name) id, name, color, icon, is_system 
-             FROM categories 
-             WHERE user_id = $1 OR is_system = true 
-             ORDER BY name ASC, is_system ASC`,
+            `SELECT DISTINCT ON (name) id, name, color, icon, is_system
+             FROM categories
+             WHERE user_id = $1 OR (user_id IS NULL AND is_system)
+             ORDER BY name, is_system DESC, id`,
             [userId]
         );
         res.json({ categories: result.rows });
     } catch (error) {
         console.error('Fetch categories error:', error);
         res.status(500).json({ error: 'Failed to fetch categories' });
+    }
+});
+
+// Custom categories are private. Never accept an owner or system flag from the client.
+router.post('/categories', async (req: Request, res: Response) => {
+    const userId = req.user?.userId;
+    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const raw = req.body?.name;
+    const name = typeof raw === 'string' ? raw.trim().replace(/\s+/gu, ' ') : '';
+    if (!name || Array.from(name).length > 100 || /[\x00-\x1f\x7f]/.test(name)) {
+        return res.status(400).json({ error: 'Enter a category name of 1 to 100 characters.' });
+    }
+
+    try {
+        // The partial unique index also protects simultaneous submissions.
+        const result = await pool.query(
+            `INSERT INTO categories (user_id, name, is_system)
+             SELECT $1, $2::text, false
+             WHERE lower($2) NOT IN ('investment', 'investments', 'uncategorized')
+               AND NOT EXISTS (
+                   SELECT 1 FROM categories
+                   WHERE user_id IS NULL
+                     AND lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))) = lower($2)
+               )
+             ON CONFLICT (user_id, lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))))
+                 WHERE user_id IS NOT NULL DO NOTHING
+             RETURNING id, name, color, icon, is_system`,
+            [userId, name]
+        );
+        if (!result.rows.length) {
+            return res.status(409).json({ error: 'This category already exists or is reserved.' });
+        }
+        res.status(201).json({ category: result.rows[0] });
+    } catch {
+        res.status(500).json({ error: 'Could not create category.' });
     }
 });
 
@@ -246,7 +282,7 @@ router.put('/transactions/:id/category', async (req: Request, res: Response) => 
         // Verify the category is valid (system or belongs to user)
         if (categoryId !== null) {
             const catCheck = await pool.query(
-                'SELECT id FROM categories WHERE id = $1 AND (user_id = $2 OR is_system = true)',
+                'SELECT id FROM categories WHERE id = $1 AND (user_id = $2 OR (user_id IS NULL AND is_system))',
                 [categoryId, userId]
             );
 

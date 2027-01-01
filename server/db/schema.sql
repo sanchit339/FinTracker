@@ -117,6 +117,14 @@ CREATE INDEX IF NOT EXISTS idx_categories_user_id ON categories(user_id);
 CREATE INDEX IF NOT EXISTS idx_budgets_user_id ON budgets(user_id);
 CREATE INDEX IF NOT EXISTS idx_investments_user_id ON investments(user_id);
 
+-- NULL owners need a separate index because ordinary UNIQUE allows multiple NULLs.
+CREATE UNIQUE INDEX IF NOT EXISTS categories_system_name_key
+    ON categories (lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))))
+    WHERE user_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS categories_user_name_key
+    ON categories (user_id, lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))))
+    WHERE user_id IS NOT NULL;
+
 -- Insert default categories
 INSERT INTO categories (user_id, name, color, icon, is_system) VALUES
 (NULL, 'Food & Dining', '#EF4444', '🍔', TRUE),

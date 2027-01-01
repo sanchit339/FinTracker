@@ -287,7 +287,10 @@ class SyncService {
     async getCategoryId(description: string, amount: number, userId: number): Promise<number | null> {
         const categoryName = emailParser.categorizeTransaction(description, amount);
         const categoryResult = await pool.query(
-            'SELECT id FROM categories WHERE name = $1 AND (user_id IS NULL OR user_id = $2) LIMIT 1',
+            `SELECT id FROM categories
+             WHERE lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))) = lower($1)
+               AND ((user_id IS NULL AND is_system) OR user_id = $2)
+             ORDER BY is_system DESC, id LIMIT 1`,
             [categoryName, userId]
         );
         return categoryResult.rows[0]?.id || null;
