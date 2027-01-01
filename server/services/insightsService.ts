@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto';
 import { PoolClient } from 'pg';
 import pool from '../config/database.js';
 import { buildPatternFindings, Transaction, PatternFinding } from './patternEngine.js';
-import { buildTransactionClusters, TransactionCluster } from './clusterEngine.js';
+import { buildTransactionClusters, MIN_CLUSTER_DEBITS, TransactionCluster } from './clusterEngine.js';
 import ensureInsightsSchema from './insightsSchema.js';
 import { isRepaymentTransaction } from './creditCardRepayment.js';
 
+const REPORT_VERSION = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLUSTER_REBUILD_INTERVAL_MS = 7 * DAY_MS;
 const WINDOW_DAYS = 120;
@@ -65,7 +67,7 @@ interface MonthBounds {
 }
 
 const getMonthBounds = (monthValue: string | null): MonthBounds => {
-    if (monthValue && !/^\d{4}-\d{2}$/.test(monthValue)) {
+    if (monthValue !== null && !/^\d{4}-\d{2}$/.test(monthValue)) {
         throw new Error('Invalid month. Expected YYYY-MM format');
     }
 
@@ -82,15 +84,15 @@ const getMonthBounds = (monthValue: string | null): MonthBounds => {
         month = today.month;
     }
 
-    if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    if (year < 1 || !Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
         throw new Error('Invalid month. Expected YYYY-MM format');
     }
 
     const nextYear = month === 12 ? year + 1 : year;
     const nextMonth = month === 12 ? 1 : month + 1;
 
-    const start = new Date(`${year}-${String(month).padStart(2, '0')}-01T00:00:00+05:30`);
-    const end = new Date(new Date(`${nextYear}-${String(nextMonth).padStart(2, '0')}-01T00:00:00+05:30`).getTime() - 1);
+    const start = new Date(`${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01T00:00:00+05:30`);
+    const end = new Date(new Date(`${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-01T00:00:00+05:30`).getTime() - 1);
 
     return {
         monthKey: `${year}-${String(month).padStart(2, '0')}`,
@@ -105,7 +107,7 @@ const getPreviousMonthBounds = (monthBounds: MonthBounds): MonthBounds => {
     const previousYear = month === 1 ? year - 1 : year;
     const previousMonth = month === 1 ? 12 : month - 1;
 
-    return getMonthBounds(`${previousYear}-${String(previousMonth).padStart(2, '0')}`);
+    return getMonthBounds(`${String(previousYear).padStart(4, '0')}-${String(previousMonth).padStart(2, '0')}`);
 };
 
 const parseMaybeJson = (value: any, fallback: any): any => {
@@ -124,6 +126,56 @@ const parseMaybeJson = (value: any, fallback: any): any => {
     }
 };
 
+const calendarDate = (instant: Date) =>
+    new Date(instant.getTime() + 330 * 60000).toISOString().slice(0, 10);
+
+// Analytics compares the stored TIMESTAMP against calendar dates. Keep those
+// boundaries independent of the application server's local time zone.
+export function reportWindow(month: string | null, now: Date) {
+    const bounds = getMonthBounds(month);
+    if (!Number.isFinite(bounds.end.getTime()) || bounds.monthKey < '1000-01' || bounds.start > now) throw new Error('Invalid month. Choose the current month or earlier.');
+    const end = new Date(Math.min(now.getTime(), bounds.end.getTime()));
+    const through = calendarDate(end);
+    const until = new Date(new Date(through + 'T00:00:00+05:30').getTime() + DAY_MS);
+    const start = new Date(until.getTime() - WINDOW_DAYS * DAY_MS);
+    return { bounds, start, until, through };
+}
+
+type ReportWindow = ReturnType<typeof reportWindow>;
+
+async function loadInputs(userId: number, window: ReportWindow) {
+    const { rows } = await pool.query<Transaction>(
+        `SELECT t.id, t.amount, t.type, t.description, t.merchant,
+                t.transaction_date AT TIME ZONE 'Asia/Kolkata' AS transaction_date,
+                c.name AS category_name,
+                (c.user_id IS NULL AND COALESCE(c.is_system, FALSE)) AS category_is_system
+         FROM transactions t
+         LEFT JOIN categories c ON t.category_id = c.id
+         WHERE t.user_id = $1 AND t.transaction_date >= $2 AND t.transaction_date < $3
+         ORDER BY t.transaction_date, t.id`,
+        [userId, calendarDate(window.start), calendarDate(window.until)]
+    );
+    // Edits and deletions don't necessarily advance the transaction ID cursor.
+    const inputKey = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+    return { rows, inputKey };
+}
+
+async function latestReport(userId: number, month: string) {
+    const result = await pool.query(
+        `SELECT s.summary, s.patterns, s.clusters, s.generated_at,
+                r.id AS run_id, r.status AS run_status, r.trigger_source, r.completed_at
+         FROM insight_snapshots s
+         JOIN insight_runs r ON r.id = s.run_id AND r.user_id = s.user_id
+         WHERE s.user_id = $1 AND s.summary->>'month' = $2 AND r.status = 'SUCCESS'
+         ORDER BY s.generated_at DESC, s.id DESC LIMIT 1`,
+        [userId, month]
+    );
+    return result.rows[0];
+}
+
+const isExpense = (t: Transaction) =>
+    t.type === 'DEBIT' && t.category_name !== 'Investment' && !isRepaymentTransaction(t);
+
 interface SummaryParams {
     transactions: Transaction[];
     monthBounds: MonthBounds;
@@ -131,14 +183,14 @@ interface SummaryParams {
     generatedAt: Date;
 }
 
-const buildSummary = ({ transactions, monthBounds, newTransactionsCount, generatedAt }: SummaryParams) => {
+export const buildSummary = ({ transactions, monthBounds, newTransactionsCount, generatedAt }: SummaryParams) => {
     const periodTransactions = transactions.filter((transaction) => {
         const date = new Date(transaction.transaction_date);
         return date >= monthBounds.start && date <= monthBounds.end;
     });
 
     const financialTransactions = periodTransactions.filter((transaction) => !isRepaymentTransaction(transaction));
-    const debitTransactions = financialTransactions.filter((transaction) => transaction.type === 'DEBIT');
+    const debitTransactions = periodTransactions.filter(isExpense);
     const creditTransactions = financialTransactions.filter((transaction) => transaction.type === 'CREDIT');
 
     const totalExpenses = debitTransactions.reduce((sum, transaction) => sum + toNumber(transaction.amount), 0);
@@ -167,10 +219,10 @@ const buildSummary = ({ transactions, monthBounds, newTransactionsCount, generat
 
     const previousBounds = getPreviousMonthBounds(monthBounds);
     const previousMonthExpenses = transactions
-        .filter((transaction) => !isRepaymentTransaction(transaction))
+        .filter(isExpense)
         .filter((transaction) => {
             const date = new Date(transaction.transaction_date);
-            return transaction.type === 'DEBIT' && date >= previousBounds.start && date <= previousBounds.end;
+            return date >= previousBounds.start && date <= previousBounds.end;
         })
         .reduce((sum, transaction) => sum + toNumber(transaction.amount), 0);
 
@@ -183,7 +235,10 @@ const buildSummary = ({ transactions, monthBounds, newTransactionsCount, generat
         totalIncome: round(totalIncome, 2),
         totalExpenses: round(totalExpenses, 2),
         netSavings: round(totalIncome - totalExpenses, 2),
-        transactionCount: periodTransactions.length,
+        transactionCount: financialTransactions.length,
+        totalInvested: round(financialTransactions
+            .filter(t => t.type === 'DEBIT' && t.category_name === 'Investment')
+            .reduce((sum, t) => sum + toNumber(t.amount), 0), 2),
         debitTransactionCount: debitTransactions.length,
         creditTransactionCount: creditTransactions.length,
         avgDailySpend: round(daysWithSpend > 0 ? totalExpenses / daysWithSpend : 0, 2),
@@ -264,17 +319,13 @@ class InsightsService {
         await ensureInsightsSchema();
 
         const now = new Date();
-        const monthBounds = getMonthBounds(monthValue);
-        const windowStart = new Date(now.getTime() - (WINDOW_DAYS * DAY_MS));
+        const window = reportWindow(monthValue, now);
+        const { bounds: monthBounds, start: windowStart } = window;
 
         let runId: number;
+        const historical = monthBounds.end < now;
         let newTransactionsCount = 0;
-        let state = {
-            last_processed_transaction_id: 0,
-            last_cluster_rebuild_at: null as any
-        };
         let maxTransactionId = 0;
-        let shouldRebuildClusters = false;
         const startedAtMs = Date.now();
 
         const lockClient = await pool.connect();
@@ -289,16 +340,14 @@ class InsightsService {
             );
 
             const stateResult = await lockClient.query(
-                `SELECT last_processed_transaction_id, last_cluster_rebuild_at
+                `SELECT last_processed_transaction_id
                  FROM insight_user_state
                  WHERE user_id = $1
                  FOR UPDATE`,
                 [userId]
             );
 
-            if (stateResult.rows[0]) {
-                state = stateResult.rows[0];
-            }
+            const state = stateResult.rows[0];
 
             const maxTransactionResult = await lockClient.query(
                 `SELECT COALESCE(MAX(id), 0) AS max_id
@@ -317,19 +366,15 @@ class InsightsService {
                 [userId, parseInt(state.last_processed_transaction_id as any, 10) || 0]
             );
 
-            newTransactionsCount = parseInt(newTransactionsResult.rows[0].count, 10) || 0;
-
-            const lastClusterRebuild = state.last_cluster_rebuild_at ? new Date(state.last_cluster_rebuild_at) : null;
-            const clusterStale = !lastClusterRebuild || (now.getTime() - lastClusterRebuild.getTime()) >= CLUSTER_REBUILD_INTERVAL_MS;
-
-            shouldRebuildClusters = forceClusterRebuild || clusterStale || newTransactionsCount > 0;
+            // A historical report must not consume the next scheduled run's cursor.
+            newTransactionsCount = historical ? 0 : parseInt(newTransactionsResult.rows[0].count, 10) || 0;
 
             const runResult = await lockClient.query(
                 `INSERT INTO insight_runs
                     (user_id, trigger_source, window_start, window_end, new_transactions_count, status)
                  VALUES ($1, $2, $3, $4, $5, 'IN_PROGRESS')
                  RETURNING id`,
-                [userId, triggerSource, windowStart, now, newTransactionsCount]
+                [userId, triggerSource, calendarDate(windowStart), calendarDate(window.until), newTransactionsCount]
             );
 
             runId = runResult.rows[0].id;
@@ -343,41 +388,31 @@ class InsightsService {
         }
 
         try {
-            const transactionsResult = await pool.query(
-                `SELECT
-                    t.id,
-                    t.amount,
-                    t.type,
-                    t.description,
-                    t.merchant,
-                    t.transaction_date,
-                    c.name AS category_name,
-                    (c.user_id IS NULL AND COALESCE(c.is_system, FALSE)) AS category_is_system
-                 FROM transactions t
-                 LEFT JOIN categories c ON t.category_id = c.id
-                 WHERE t.user_id = $1
-                 AND t.transaction_date >= $2
-                 AND t.transaction_date <= $3
-                 ORDER BY t.transaction_date ASC`,
-                [userId, windowStart, now]
-            );
-
-            const transactions = transactionsResult.rows;
-            const incomeAndSpending = transactions.filter((transaction) => !isRepaymentTransaction(transaction));
-            const patternFindings = buildPatternFindings(incomeAndSpending, now);
-
-            const debitTransactions = incomeAndSpending.filter((transaction) => transaction.type === 'DEBIT');
-            const clusterResult = shouldRebuildClusters
-                ? buildTransactionClusters(debitTransactions)
-                : { clusters: [], skipped: true, reason: 'Cluster rebuild skipped for this run' };
-
-            const clusters = clusterResult.clusters || [];
-            const summary = buildSummary({
-                transactions,
-                monthBounds,
-                newTransactionsCount,
-                generatedAt: now
-            });
+            const { rows: transactions, inputKey } = await loadInputs(userId, window);
+            const debits = transactions.filter(isExpense);
+            const patternFindings = buildPatternFindings(debits, window.until);
+            const previous = forceClusterRebuild || debits.length < MIN_CLUSTER_DEBITS
+                ? null : await latestReport(userId, monthBounds.monthKey);
+            const cached = previous?.summary;
+            const reuse = cached?.reportVersion === REPORT_VERSION && cached.inputKey === inputKey
+                && now.getTime() - Date.parse(cached.clusterBuiltAt) < CLUSTER_REBUILD_INTERVAL_MS
+                && Array.isArray(previous.clusters) && previous.clusters.length > 0;
+            const clusterResult = reuse
+                ? { clusters: previous.clusters, skipped: true, reason: 'Unchanged spending groups reused' }
+                : buildTransactionClusters(debits);
+            const clusters: TransactionCluster[] = clusterResult.clusters;
+            const shouldRebuildClusters = !clusterResult.skipped;
+            const summary = {
+                ...buildSummary({ transactions, monthBounds, newTransactionsCount, generatedAt: now }),
+                reportVersion: REPORT_VERSION,
+                inputKey,
+                windowStart: calendarDate(windowStart),
+                windowThrough: window.through,
+                windowDebitCount: debits.length,
+                minimumDebits: MIN_CLUSTER_DEBITS,
+                clusterBuiltAt: reuse ? cached.clusterBuiltAt : clusters.length ? now.toISOString() : null,
+                clustersReused: reuse
+            };
 
             const saveClient = await pool.connect();
             try {
@@ -396,8 +431,8 @@ class InsightsService {
                     [
                         userId,
                         runId,
-                        monthBounds.start,
-                        monthBounds.end,
+                        calendarDate(monthBounds.start),
+                        calendarDate(monthBounds.end) + ' 23:59:59.999',
                         JSON.stringify(summary),
                         JSON.stringify(patternFindings),
                         JSON.stringify(clusters)
@@ -406,12 +441,12 @@ class InsightsService {
 
                 await saveClient.query(
                     `UPDATE insight_user_state
-                     SET last_processed_transaction_id = $2,
+                     SET last_processed_transaction_id = GREATEST(last_processed_transaction_id, $2),
                          last_run_at = $3,
                          last_cluster_rebuild_at = CASE WHEN $4 THEN $3 ELSE last_cluster_rebuild_at END,
                          updated_at = $3
                      WHERE user_id = $1`,
-                    [userId, maxTransactionId, now, shouldRebuildClusters]
+                    [userId, historical ? 0 : maxTransactionId, now, shouldRebuildClusters && !historical]
                 );
 
                 await saveClient.query(
@@ -461,49 +496,29 @@ class InsightsService {
     async getSnapshotForMonth(userId: number, monthValue: string | null) {
         await ensureInsightsSchema();
 
-        const monthBounds = getMonthBounds(monthValue);
-
-        const snapshotResult = await pool.query(
-            `SELECT
-                s.id,
-                s.generated_at,
-                s.summary,
-                s.patterns,
-                s.clusters,
-                r.id AS run_id,
-                r.status AS run_status,
-                r.trigger_source,
-                r.completed_at
-             FROM insight_snapshots s
-             LEFT JOIN insight_runs r ON r.id = s.run_id
-             WHERE s.user_id = $1
-             AND s.period_start >= $2
-             AND s.period_start < ($2::timestamptz + interval '1 day')
-             ORDER BY s.generated_at DESC
-             LIMIT 1`,
-            [userId, monthBounds.start]
-        );
-
-        if (!snapshotResult.rows.length) {
-            return {
-                available: false,
-                month: monthBounds.monthKey
-            };
+        const window = reportWindow(monthValue, new Date());
+        const month = window.bounds.monthKey;
+        const row = await latestReport(userId, month);
+        if (!row) return { available: false, month };
+        // Legacy reports included investments and could use a different month.
+        if (row.summary?.reportVersion !== REPORT_VERSION) {
+            return { available: false, month, needsRefresh: true };
         }
-
-        const row = snapshotResult.rows[0];
-
+        const { inputKey: savedKey, ...summary } = row.summary;
+        const stale = summary.windowThrough !== window.through
+            || savedKey !== (await loadInputs(userId, window)).inputKey;
         return {
             available: true,
-            month: monthBounds.monthKey,
-            generatedAt: row.generated_at,
+            month,
+            stale,
+            generatedAt: summary.generatedAt,
             run: {
                 id: row.run_id,
                 status: row.run_status,
                 triggerSource: row.trigger_source,
                 completedAt: row.completed_at
             },
-            summary: parseMaybeJson(row.summary, {}),
+            summary,
             patterns: parseMaybeJson(row.patterns, []),
             clusters: parseMaybeJson(row.clusters, [])
         };
@@ -517,7 +532,7 @@ class InsightsService {
                 `SELECT id, status, trigger_source, new_transactions_count, started_at, completed_at, error_message
                  FROM insight_runs
                  WHERE user_id = $1
-                 ORDER BY started_at DESC
+                 ORDER BY started_at DESC, id DESC
                  LIMIT 1`,
                 [userId]
             ),

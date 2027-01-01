@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 type Result<T> = { url: string; generation: number } & (
   | { status: 'success'; data: T }
-  | { status: 'error' }
+  | { status: 'error'; httpStatus?: number }
 );
 
 // Keep a response tied to the exact request that produced it. During a filter
@@ -23,7 +23,10 @@ export function useApiQuery<T>(url: string, parse: (value: T) => T) {
           signal,
           headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
         });
-        if (!response.ok) throw new Error('Request failed');
+        if (!response.ok) {
+          if (!signal.aborted) setResult({ url, generation, status: 'error', httpStatus: response.status });
+          return;
+        }
         const data = parse(await response.json());
         if (!signal.aborted) setResult({ url, generation, status: 'success', data });
       } catch {
@@ -39,6 +42,7 @@ export function useApiQuery<T>(url: string, parse: (value: T) => T) {
     data: current?.status === 'success' ? current.data : undefined,
     loading: !current,
     failed: current?.status === 'error',
+    httpStatus: current?.status === 'error' ? current.httpStatus : undefined,
     reload,
   };
 }

@@ -190,7 +190,7 @@ const detectSpendSpikes = (debitTransactions: Transaction[], now: Date): Pattern
         if (previousSpend === 0 && currentSpend >= 2500) {
             findings.push({
                 patternType: 'SPEND_SPIKE',
-                title: `New spending spike in ${category}`,
+                title: `New spending in ${category}`,
                 description: `This category is newly active with ${round(currentSpend, 0)} spent in the last 30 days.`,
                 confidence: 0.73,
                 impactScore: round(currentSpend, 2),
@@ -238,7 +238,7 @@ const detectTemporalHabits = (debitTransactions: Transaction[]): PatternFinding[
 
     for (const transaction of debitTransactions) {
         const date = new Date(transaction.transaction_date);
-        const day = date.toLocaleDateString('en-US', { weekday: 'long' });
+        const day = date.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' });
         dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
 
         const bucket = getTimeBucket(getIstHour(date));
@@ -254,7 +254,7 @@ const detectTemporalHabits = (debitTransactions: Transaction[]): PatternFinding[
             findings.push({
                 patternType: 'TIME_HABIT',
                 title: `${topDay[0]} is your most active spending day`,
-                description: `${(share * 100).toFixed(0)}% of your debit transactions happen on ${topDay[0]}s.`,
+                description: `${(share * 100).toFixed(0)}% of eligible purchases happen on ${topDay[0]}s.`,
                 confidence: round(Math.min(0.9, 0.58 + share), 2),
                 impactScore: round(share * 100, 2),
                 metadata: {
@@ -272,7 +272,7 @@ const detectTemporalHabits = (debitTransactions: Transaction[]): PatternFinding[
             findings.push({
                 patternType: 'TIME_HABIT',
                 title: `${topBucket[0]} spending habit detected`,
-                description: `${(share * 100).toFixed(0)}% of your debit transactions happen in the ${topBucket[0].toLowerCase()}.`,
+                description: `${(share * 100).toFixed(0)}% of eligible purchases happen in the ${topBucket[0].toLowerCase()}.`,
                 confidence: round(Math.min(0.88, 0.55 + share), 2),
                 impactScore: round(share * 100, 2),
                 metadata: {
@@ -318,7 +318,7 @@ const detectMerchantConcentration = (debitTransactions: Transaction[]): PatternF
     return [{
         patternType: 'MERCHANT_CONCENTRATION',
         title: `High spend concentration at ${formatTitle(topMerchant[0])}`,
-        description: `${(share * 100).toFixed(0)}% of your debit amount goes to this merchant.`,
+        description: `${(share * 100).toFixed(0)}% of eligible spending goes to this merchant.`,
         confidence: round(Math.min(0.95, 0.5 + share), 2),
         impactScore: round(topMerchant[1], 2),
         metadata: {
