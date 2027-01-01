@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
-import { NON_REPAYMENT_SQL, REPAYMENT_SQL } from '../services/creditCardRepayment.js';
+import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
 
 const router = Router();
 
@@ -77,6 +77,8 @@ function parseMonthQuery(monthParam: unknown): CalendarMonthRange | null {
     if (month < 1 || month > 12) return null;
     return calendarMonthRange(year, month);
 }
+
+const REPAYMENT_SQL = '(NOT ' + NON_REPAYMENT_SQL + ')';
 
 // Show repayments separately, like investments, without including them in spending.
 // Only debits are counted: AU card credits record the other side of the same payment.
