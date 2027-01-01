@@ -44,6 +44,7 @@ import {
   SheetDescription,
   SheetHeader,
   SheetTitle,
+  SheetTrigger,
 } from '@/components/ui/sheet';
 import {
   Drawer,
@@ -60,7 +61,7 @@ import { formatINR, formatISTDateTime, formatShortDate } from '@/lib/format';
 interface Category {
   id: number;
   name: string;
-  icon: string;
+  icon: string | null;
 }
 
 interface Transaction {
@@ -288,7 +289,7 @@ function Transactions() {
               </SelectTrigger>
               <SelectContent>
                 {categories.map((cat) => (
-                  <SelectItem key={cat.id} value={String(cat.id)}>
+                  <SelectItem key={cat.id} value={String(cat.id)} className="max-w-[75vw] [overflow-wrap:anywhere]">
                     {cat.name}
                   </SelectItem>
                 ))}
@@ -362,11 +363,14 @@ function Transactions() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-extrabold sm:text-3xl">Transactions</h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Every synced bank and card entry, newest first
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold sm:text-3xl">Transactions</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Every synced bank and card entry, newest first
+          </p>
+        </div>
+        <AddCategory onCreated={categoryOptions.reload} />
       </div>
 
       {ledger.failed ? (
@@ -475,7 +479,7 @@ function Transactions() {
                         <SelectContent>
                           <SelectItem value="ALL">All Categories</SelectItem>
                           {categories.map((cat) => (
-                            <SelectItem key={cat.id} value={String(cat.id)}>
+                            <SelectItem key={cat.id} value={String(cat.id)} className="max-w-[75vw] [overflow-wrap:anywhere]">
                               {cat.name}
                             </SelectItem>
                           ))}
@@ -550,7 +554,7 @@ function Transactions() {
                 <SelectContent>
                   <SelectItem value="ALL">All Categories</SelectItem>
                   {categories.map((cat) => (
-                    <SelectItem key={cat.id} value={String(cat.id)}>
+                    <SelectItem key={cat.id} value={String(cat.id)} className="max-w-[75vw] [overflow-wrap:anywhere]">
                       {cat.name}
                     </SelectItem>
                   ))}
@@ -794,7 +798,7 @@ function Transactions() {
                     </SelectTrigger>
                     <SelectContent>
                       {categories.map((cat) => (
-                        <SelectItem key={cat.id} value={String(cat.id)}>
+                        <SelectItem key={cat.id} value={String(cat.id)} className="max-w-[75vw] [overflow-wrap:anywhere]">
                           {cat.name}
                         </SelectItem>
                       ))}
@@ -807,6 +811,78 @@ function Transactions() {
         </SheetContent>
       </Sheet>
     </div>
+  );
+}
+
+function AddCategory({ onCreated }: { onCreated: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const response = await fetch('/api/banking/categories', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      if (!response.ok) {
+        setError(response.status === 409
+          ? 'This category already exists or is reserved.'
+          : response.status === 400
+            ? 'Enter a valid name of up to 100 characters.'
+            : 'Could not add category. Please try again.');
+        return;
+      }
+      onCreated();
+      setOpen(false);
+      setName('');
+      toast.success('Category added');
+    } catch {
+      setError('Could not confirm creation. Check your categories before retrying.');
+      onCreated();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={(next) => {
+      if (saving) return;
+      setOpen(next);
+      setName('');
+      setError('');
+    }}>
+      <SheetTrigger asChild>
+        <Button variant="outline" size="sm">Add category</Button>
+      </SheetTrigger>
+      <SheetContent className="overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>Add category</SheetTitle>
+          <SheetDescription>Use this private category to organize your transactions.</SheetDescription>
+        </SheetHeader>
+        <form onSubmit={submit} className="mt-5 space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="category-name">Category name</Label>
+            <Input id="category-name" required maxLength={100} value={name} disabled={saving}
+              aria-invalid={Boolean(error)} aria-describedby={error ? 'category-error' : undefined}
+              onChange={(event) => { setName(event.target.value); setError(''); }} />
+            {error && <p id="category-error" role="alert" className="text-sm text-rose-800 dark:text-rose-300">{error}</p>}
+          </div>
+          <Button type="submit" disabled={!name.trim() || saving}>
+            {saving ? 'Adding…' : 'Save category'}
+          </Button>
+        </form>
+      </SheetContent>
+    </Sheet>
   );
 }
 
