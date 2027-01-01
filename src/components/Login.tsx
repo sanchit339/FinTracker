@@ -140,9 +140,9 @@ function Login({ onLogin }: LoginProps) {
                   setError('');
                 }}
               >
-                <TabsList className="grid w-full grid-cols-2">
-                  <TabsTrigger value="login">Sign In</TabsTrigger>
-                  <TabsTrigger value="register">Create Account</TabsTrigger>
+                <TabsList aria-label="Account access" className="grid w-full grid-cols-2">
+                  <TabsTrigger value="login" id="auth-login" aria-controls="auth-panel" className="data-[state=inactive]:text-foreground/75 dark:data-[state=inactive]:text-muted-foreground">Sign In</TabsTrigger>
+                  <TabsTrigger value="register" id="auth-register" aria-controls="auth-panel" className="data-[state=inactive]:text-foreground/75 dark:data-[state=inactive]:text-muted-foreground">Create Account</TabsTrigger>
                 </TabsList>
               </Tabs>
 
@@ -152,62 +152,64 @@ function Login({ onLogin }: LoginProps) {
                 </Alert>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="username">Username</Label>
-                  <Input
-                    id="username"
-                    name="username"
-                    type="text"
-                    value={formData.username}
-                    onChange={handleChange}
-                    placeholder="Enter your username"
-                    autoComplete="username"
-                    required
-                  />
-                </div>
-
-                {isRegister && (
+              <div role="tabpanel" id="auth-panel" aria-labelledby={isRegister ? 'auth-register' : 'auth-login'}>
+                <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="email">Email</Label>
+                    <Label htmlFor="username">Username</Label>
                     <Input
-                      id="email"
-                      name="email"
-                      type="email"
-                      value={formData.email}
+                      id="username"
+                      name="username"
+                      type="text"
+                      value={formData.username}
                       onChange={handleChange}
-                      placeholder="you@example.com"
-                      autoComplete="email"
+                      placeholder="Enter your username"
+                      autoComplete="username"
                       required
                     />
                   </div>
-                )}
 
-                <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
-                  <Input
-                    id="password"
-                    name="password"
-                    type="password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    placeholder="••••••••"
-                    autoComplete={isRegister ? 'new-password' : 'current-password'}
-                    required
-                  />
-                </div>
+                  {isRegister && (
+                    <div className="space-y-2">
+                      <Label htmlFor="email">Email</Label>
+                      <Input
+                        id="email"
+                        name="email"
+                        type="email"
+                        value={formData.email}
+                        onChange={handleChange}
+                        placeholder="you@example.com"
+                        autoComplete="email"
+                        required
+                      />
+                    </div>
+                  )}
 
-                <Button type="submit" className="w-full" size="lg" disabled={loading}>
-                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {loading
-                    ? isRegister
-                      ? 'Creating account...'
-                      : 'Signing in...'
-                    : isRegister
-                    ? 'Create Account'
-                    : 'Sign In'}
-                </Button>
-              </form>
+                  <div className="space-y-2">
+                    <Label htmlFor="password">Password</Label>
+                    <Input
+                      id="password"
+                      name="password"
+                      type="password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      placeholder="••••••••"
+                      autoComplete={isRegister ? 'new-password' : 'current-password'}
+                      required
+                    />
+                  </div>
+
+                  <Button type="submit" className="w-full" size="lg" disabled={loading}>
+                    {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {loading
+                      ? isRegister
+                        ? 'Creating account...'
+                        : 'Signing in...'
+                      : isRegister
+                      ? 'Create Account'
+                      : 'Sign In'}
+                  </Button>
+                </form>
+              </div>
             </CardContent>
           </Card>
         </div>

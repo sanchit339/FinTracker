@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 // name, so the same merchant always gets the same colour across pages.
 const TINTS = [
   'bg-[#e8efff] text-[#3150c9] dark:bg-[#1c2440] dark:text-[#9fb2ff]',
-  'bg-[#fff0e6] text-[#b4531c] dark:bg-[#3a2517] dark:text-[#ffb489]',
+  'bg-[#fff0e6] text-[#a74a16] dark:bg-[#3a2517] dark:text-[#ffb489]',
   'bg-[#e9f8ef] text-[#0b7a3e] dark:bg-[#15301f] dark:text-[#7fdea8]',
   'bg-[#f6ecff] text-[#7a3cc4] dark:bg-[#2c1f3d] dark:text-[#cfa8ff]',
   'bg-[#fff6dc] text-[#94650a] dark:bg-[#352a12] dark:text-[#f4cf72]',

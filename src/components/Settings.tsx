@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useApiQuery } from '@/lib/use-api-query';
 import {
   AlertTriangle,
   CalendarRange,
@@ -46,7 +47,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 interface GmailStatus {
   connected: boolean;
   email: string | null;
-  loading: boolean;
+}
+
+function readGmailStatus(value: GmailStatus) {
+  if (typeof value.connected !== 'boolean') throw new Error('Unknown Gmail connection');
+  return value;
 }
 
 function toISODate(d: Date): string {
@@ -54,11 +59,8 @@ function toISODate(d: Date): string {
 }
 
 function Settings() {
-  const [gmailStatus, setGmailStatus] = useState<GmailStatus>({
-    connected: false,
-    email: null,
-    loading: true,
-  });
+  const { data: gmailStatus, failed, loading, reload: checkGmailStatus } =
+    useApiQuery('/api/gmail/status', readGmailStatus);
   const [activeAction, setActiveAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -72,28 +74,6 @@ function Settings() {
     return toISODate(d);
   });
   const [untilDate, setUntilDate] = useState<string>(() => toISODate(new Date()));
-
-  useEffect(() => {
-    checkGmailStatus();
-  }, []);
-
-  const checkGmailStatus = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) {
-        setGmailStatus({ connected: false, email: null, loading: false });
-        return;
-      }
-      const response = await fetch('/api/gmail/status', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) throw new Error('Failed to check status');
-      const data = await response.json();
-      setGmailStatus({ ...data, loading: false });
-    } catch {
-      setGmailStatus({ connected: false, email: null, loading: false });
-    }
-  };
 
   const connectGmail = async () => {
     try {
@@ -144,7 +124,7 @@ function Settings() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error('Failed to disconnect');
-      setGmailStatus({ connected: false, email: null, loading: false });
+      checkGmailStatus();
       toast.success('Gmail disconnected');
     } catch {
       toast.error('Failed to disconnect Gmail');
@@ -285,7 +265,7 @@ function Settings() {
     }
   };
 
-  if (gmailStatus.loading) {
+  if (loading) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-8 w-40" />
@@ -308,6 +288,13 @@ function Settings() {
         </p>
       </div>
 
+      {failed && (
+        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not verify the Gmail connection.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={checkGmailStatus}>Retry</Button>
+        </Alert>
+      )}
+
       {statusMessage && (
         <Alert variant={statusMessage.type === 'success' ? 'success' : 'destructive'}>
           <AlertDescription>{statusMessage.text}</AlertDescription>
@@ -315,7 +302,7 @@ function Settings() {
       )}
 
       <Tabs defaultValue="gmail" className="space-y-4">
-        <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
+        <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid text-foreground/75 dark:text-muted-foreground">
           <TabsTrigger value="gmail" className="px-1.5 text-xs sm:px-3 sm:text-sm">Gmail</TabsTrigger>
           <TabsTrigger value="backfill" className="px-1.5 text-xs sm:px-3 sm:text-sm">Sync &amp; Backfill</TabsTrigger>
           <TabsTrigger value="danger" className="px-1.5 text-xs sm:px-3 sm:text-sm">Danger Zone</TabsTrigger>
@@ -323,94 +310,96 @@ function Settings() {
 
         {/* Tab 1: Gmail Integration */}
         <TabsContent value="gmail" className="space-y-4">
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-              <div className="min-w-0">
-                <CardTitle className="text-base">Gmail Connection</CardTitle>
-                <CardDescription>
-                  Read-only access to bank transaction alert senders
-                </CardDescription>
-              </div>
-              <Badge variant={gmailStatus.connected ? 'success' : 'secondary'} className="shrink-0 whitespace-nowrap">
-                {gmailStatus.connected ? 'Connected' : 'Not Connected'}
-              </Badge>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              {gmailStatus.connected ? (
-                <>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-income/12 text-income">
-                        <CheckCircle2 className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <div className="font-semibold text-sm">{gmailStatus.email}</div>
-                        <div className="mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-                          <span>HDFC Bank</span>
-                          <span>·</span>
-                          <span>AU Bank Credit Cards</span>
+          {gmailStatus && (
+            <Card>
+              <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+                <div className="min-w-0">
+                  <CardTitle className="text-base">Gmail Connection</CardTitle>
+                  <CardDescription>
+                    Read-only access to bank transaction alert senders
+                  </CardDescription>
+                </div>
+                <Badge variant={gmailStatus.connected ? 'success' : 'secondary'} className={gmailStatus.connected ? 'shrink-0 whitespace-nowrap text-[#08723d] dark:text-income' : 'shrink-0 whitespace-nowrap'}>
+                  {gmailStatus.connected ? 'Connected' : 'Not Connected'}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                {gmailStatus.connected ? (
+                  <>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-income/12 text-income">
+                          <CheckCircle2 className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm [overflow-wrap:anywhere]">{gmailStatus.email}</div>
+                          <div className="mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+                            <span>HDFC Bank</span>
+                            <span>·</span>
+                            <span>AU Bank Credit Cards</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
-                        <Button variant="outline" size="sm" disabled={activeAction !== null}>
-                          <Unplug className="h-4 w-4" />
-                          Disconnect
-                        </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>Disconnect Gmail?</AlertDialogTitle>
-                          <AlertDialogDescription>
-                            Your already synced transactions will remain in your ledger, but
-                            automatic email syncing will stop until you reconnect.
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>Cancel</AlertDialogCancel>
-                          <AlertDialogAction onClick={disconnectGmail}>
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button variant="outline" size="sm" disabled={activeAction !== null}>
+                            <Unplug className="h-4 w-4" />
                             Disconnect
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>Disconnect Gmail?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              Your already synced transactions will remain in your ledger, but
+                              automatic email syncing will stop until you reconnect.
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <AlertDialogAction onClick={disconnectGmail}>
+                              Disconnect
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-dashed p-6 text-center space-y-3">
+                    <Mail className="h-8 w-8 mx-auto text-muted-foreground" />
+                    <div>
+                      <div className="font-semibold text-sm">Connect your Gmail account</div>
+                      <p className="mt-1 text-xs text-muted-foreground max-w-md mx-auto">
+                        Automatically sync HDFC Bank and AU Bank transaction alerts into your ledger.
+                      </p>
+                    </div>
+                    <Button onClick={connectGmail} disabled={activeAction !== null}>
+                      {activeAction === 'connect' && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Connect Gmail Account
+                    </Button>
                   </div>
-                </>
-              ) : (
-                <div className="rounded-xl border border-dashed p-6 text-center space-y-3">
-                  <Mail className="h-8 w-8 mx-auto text-muted-foreground" />
-                  <div>
-                    <div className="font-semibold text-sm">Connect your Gmail account</div>
-                    <p className="mt-1 text-xs text-muted-foreground max-w-md mx-auto">
-                      Automatically sync HDFC Bank and AU Bank transaction alerts into your ledger.
-                    </p>
-                  </div>
-                  <Button onClick={connectGmail} disabled={activeAction !== null}>
-                    {activeAction === 'connect' && <Loader2 className="h-4 w-4 animate-spin" />}
-                    Connect Gmail Account
-                  </Button>
-                </div>
-              )}
+                )}
 
-              <Accordion type="single" collapsible>
-                <AccordionItem value="setup" className="border-none">
-                  <AccordionTrigger className="text-xs text-muted-foreground">
-                    Having trouble? View Gmail API setup checklist
-                  </AccordionTrigger>
-                  <AccordionContent className="text-xs text-muted-foreground space-y-2 pt-1">
-                    <ol className="list-decimal pl-4 space-y-1.5">
-                      <li>Open Google Cloud Console and select your project.</li>
-                      <li>Go to APIs &amp; Services → Library and enable the Gmail API.</li>
-                      <li>Verify your OAuth redirect URI matches <code className="font-mono">GMAIL_REDIRECT_URI</code>.</li>
-                      <li>See <code className="font-mono">docs/GMAIL_SETUP.md</code> for full instructions.</li>
-                    </ol>
-                  </AccordionContent>
-                </AccordionItem>
-              </Accordion>
-            </CardContent>
-          </Card>
+                <Accordion type="single" collapsible>
+                  <AccordionItem value="setup" className="border-none">
+                    <AccordionTrigger className="text-xs text-muted-foreground">
+                      Having trouble? View Gmail API setup checklist
+                    </AccordionTrigger>
+                    <AccordionContent className="text-xs text-muted-foreground space-y-2 pt-1">
+                      <ol className="list-decimal pl-4 space-y-1.5">
+                        <li>Open Google Cloud Console and select your project.</li>
+                        <li>Go to APIs &amp; Services → Library and enable the Gmail API.</li>
+                        <li>Verify your OAuth redirect URI matches <code className="font-mono">GMAIL_REDIRECT_URI</code>.</li>
+                        <li>See <code className="font-mono">docs/GMAIL_SETUP.md</code> for full instructions.</li>
+                      </ol>
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         {/* Tab 2: Sync & Backfill */}
@@ -425,7 +414,7 @@ function Settings() {
             <CardContent className="flex flex-wrap gap-3">
               <Button
                 onClick={syncGmail}
-                disabled={!gmailStatus.connected || activeAction !== null}
+                disabled={!gmailStatus?.connected || activeAction !== null}
               >
                 {activeAction === 'sync-new' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -437,7 +426,7 @@ function Settings() {
               <Button
                 variant="outline"
                 onClick={syncAllMonth}
-                disabled={!gmailStatus.connected || activeAction !== null}
+                disabled={!gmailStatus?.connected || activeAction !== null}
               >
                 {activeAction === 'sync-month' && <Loader2 className="h-4 w-4 animate-spin" />}
                 Re-sync Current Month
@@ -484,12 +473,12 @@ function Settings() {
 
               <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
-                  <Label>Scope</Label>
+                  <Label htmlFor="backfill-scope">Scope</Label>
                   <Select
                     value={backfillMode}
                     onValueChange={(v) => setBackfillMode(v as 'au' | 'hdfc' | 'all' | 'salary')}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="backfill-scope">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -524,7 +513,7 @@ function Settings() {
 
               <Button
                 onClick={runBackfill}
-                disabled={!gmailStatus.connected || activeAction !== null}
+                disabled={!gmailStatus?.connected || activeAction !== null}
               >
                 {activeAction === 'backfill' && <Loader2 className="h-4 w-4 animate-spin" />}
                 Run Backfill
@@ -555,7 +544,7 @@ function Settings() {
 
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button variant="destructive" size="sm" disabled={activeAction !== null}>
+                  <Button variant="destructive" className="dark:bg-rose-700 dark:hover:bg-rose-800" size="sm" disabled={activeAction !== null}>
                     <Trash2 className="h-4 w-4" />
                     Reset Data
                   </Button>
@@ -572,7 +561,7 @@ function Settings() {
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                       onClick={resetSync}
-                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90 dark:bg-rose-700 dark:hover:bg-rose-800"
                     >
                       Yes, Delete Everything
                     </AlertDialogAction>

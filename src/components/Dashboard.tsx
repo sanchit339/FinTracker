@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useState } from 'react';
+import { useApiQuery } from '@/lib/use-api-query';
 import { Link } from 'react-router-dom';
 import type React from 'react';
 import {
@@ -42,90 +44,50 @@ interface Transaction {
   transaction_date: string;
 }
 
+function readStats(value: DashboardStats) {
+  if (![value.totalBalance, value.monthlyIncome, value.monthlyExpenses, value.monthlyInvested,
+    value.transactionCount, value.netCashFlow].every(Number.isFinite)) {
+    throw new Error('Incomplete dashboard statistics');
+  }
+  return value;
+}
+
+function readRecent(value: { transactions: Transaction[] }) {
+  if (!Array.isArray(value.transactions)) throw new Error('Missing activity');
+  return value;
+}
+
+interface SyncStatus {
+  synced: boolean;
+  lastSyncAt?: string;
+  status?: 'SUCCESS' | 'FAILED' | 'IN_PROGRESS';
+}
+
+function readSync(value: SyncStatus) {
+  const needsTimestamp = value.synced && (!value.status || value.status === 'SUCCESS');
+  if (typeof value.synced !== 'boolean' || (needsTimestamp && !Number.isFinite(Date.parse(value.lastSyncAt)))) {
+    throw new Error('Unknown sync status');
+  }
+  return value;
+}
+
+function readCategories(value: { categoryBreakdown: CategorySpend[] }) {
+  if (!Array.isArray(value.categoryBreakdown)) throw new Error('Missing category breakdown');
+  return value;
+}
+
 function Dashboard() {
-  const [stats, setStats] = useState<DashboardStats>({
-    totalBalance: 0,
-    monthlyIncome: 0,
-    monthlyExpenses: 0,
-    monthlyInvested: 0,
-    transactionCount: 0,
-    netCashFlow: 0,
-  });
-  const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
+  const balance = useApiQuery('/api/dashboard/stats', readStats);
+  const activity = useApiQuery('/api/banking/transactions/recent?limit=10', readRecent);
+  const breakdown = useApiQuery('/api/analytics/stats', readCategories);
+  const sync = useApiQuery('/api/gmail/sync/status', readSync);
   const [syncing, setSyncing] = useState(false);
-  const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [categories, setCategories] = useState<CategorySpend[]>([]);
-
-  useEffect(() => {
-    fetchDashboardData();
-    fetchLastSyncTime();
-    fetchCategories();
-  }, []);
-
-  // Best effort: the widget simply stays hidden if this fails.
-  const fetchCategories = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/analytics/stats', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setCategories((data.categoryBreakdown || []).slice(0, 5));
-      }
-    } catch (error) {
-      console.error('Error fetching category breakdown:', error);
-    }
-  };
-
-  const fetchLastSyncTime = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/gmail/sync/status', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        if (data.synced && data.lastSyncAt) {
-          setLastSyncTime(new Date(data.lastSyncAt));
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching last sync time:', error);
-    }
-  };
-
-  const fetchDashboardData = async () => {
-    try {
-      setLoading(true);
-      const token = localStorage.getItem('token');
-
-      const [statsResponse, txnResponse] = await Promise.all([
-        fetch('/api/dashboard/stats', {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        fetch('/api/banking/transactions/recent?limit=10', {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-      ]);
-
-      if (statsResponse.ok) {
-        const statsData = await statsResponse.json();
-        setStats(statsData);
-      }
-
-      if (txnResponse.ok) {
-        const txnData = await txnResponse.json();
-        setRecentTransactions(txnData.transactions || []);
-      }
-    } catch (error) {
-      console.error('Error fetching dashboard data:', error);
-      toast.error('Failed to load dashboard data');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loading = balance.loading;
+  const stats = balance.data;
+  const recentTransactions = activity.data?.transactions ?? [];
+  const categories = breakdown.data?.categoryBreakdown.slice(0, 5) ?? [];
+  const lastAttempt = sync.data?.synced ? new Date(sync.data.lastSyncAt) : null;
+  const successful = lastAttempt && (!sync.data.status || sync.data.status === 'SUCCESS');
 
   const handleSyncGmail = async () => {
     if (syncing) return;
@@ -168,10 +130,6 @@ function Dashboard() {
         return;
       }
 
-      if (data.lastSyncTime) {
-        setLastSyncTime(new Date(data.lastSyncTime));
-      }
-
       if (data.isFirstSync) {
         toast.success(
           `Initial sync complete: added ${data.transactionsAdded || 0} transactions from ${data.emailsProcessed || 0} emails`,
@@ -187,11 +145,14 @@ function Dashboard() {
       }
 
       if (data.transactionsAdded > 0) {
-        fetchDashboardData();
+        balance.reload();
+        activity.reload();
+        breakdown.reload();
       }
     } catch {
       toast.error('Network error while syncing Gmail', { id: toastId });
     } finally {
+      sync.reload();
       setSyncing(false);
     }
   };
@@ -204,14 +165,14 @@ function Dashboard() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
-  const flowTotal = stats.monthlyIncome + stats.monthlyExpenses + stats.monthlyInvested;
-  const flow = [
+  const flowTotal = stats ? stats.monthlyIncome + stats.monthlyExpenses + stats.monthlyInvested : 0;
+  const flow = stats ? [
     { key: 'in', label: 'Money in', value: stats.monthlyIncome, bar: 'bg-income' },
     { key: 'out', label: 'Spent', value: stats.monthlyExpenses, bar: 'bg-chart-2' },
     { key: 'inv', label: 'Invested', value: stats.monthlyInvested, bar: 'bg-chart-3' },
-  ];
+  ] : [];
   const spendShare =
-    stats.monthlyIncome > 0 ? Math.round((stats.monthlyExpenses / stats.monthlyIncome) * 100) : null;
+    stats?.monthlyIncome > 0 ? Math.round((stats.monthlyExpenses / stats.monthlyIncome) * 100) : null;
 
   const grouped = groupByDay(recentTransactions);
 
@@ -223,17 +184,26 @@ function Dashboard() {
           <h1 className="text-2xl font-extrabold sm:text-3xl">Your money, {currentMonthLabel.split(' ')[0]}</h1>
         </div>
         <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium',
-              lastSyncTime
-                ? 'border-border bg-card text-muted-foreground'
-                : 'border-amber-500/30 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
-            )}
-          >
-            <span className={cn('h-1.5 w-1.5 rounded-full', lastSyncTime ? 'bg-income' : 'bg-amber-500')} />
-            {lastSyncTime ? `Synced ${formatTimeAgo(lastSyncTime)}` : 'Not synced yet'}
-          </span>
+          {sync.failed ? (
+            <Button variant="outline" size="sm" onClick={sync.reload}>Retry sync status</Button>
+          ) : sync.loading ? (
+            <Skeleton className="h-8 w-28" />
+          ) : (
+            <span
+              role="status"
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium',
+                successful
+                  ? 'border-border bg-card text-muted-foreground'
+                  : 'border-amber-500/30 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
+              )}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', successful ? 'bg-income' : 'bg-amber-500')} />
+              {sync.data.status === 'FAILED' ? 'Last sync failed'
+                : sync.data.status === 'IN_PROGRESS' ? 'Sync in progress'
+                : successful ? `Synced ${formatTimeAgo(lastAttempt)}` : 'Not synced yet'}
+            </span>
+          )}
           <Button size="sm" onClick={handleSyncGmail} disabled={syncing}>
             <RefreshCw className={cn('h-3.5 w-3.5', syncing && 'animate-spin')} />
             {syncing ? 'Syncing' : 'Sync'}
@@ -243,108 +213,122 @@ function Dashboard() {
 
       <div className="grid gap-4 lg:grid-cols-5 lg:gap-5">
         <div className="space-y-4 lg:col-span-3 lg:space-y-5">
-          {/* Balance hero */}
-          <section className="widget relative overflow-hidden p-5 sm:p-6">
-            <div className="flex items-center justify-between">
-              <span className="eyebrow">Total balance</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                <Landmark className="h-3 w-3" />
-                Linked accounts
-              </span>
-            </div>
-            {loading ? (
-              <Skeleton className="mt-3 h-11 w-52" />
-            ) : (
-              <div className="mt-2 text-[40px] leading-none sm:text-5xl">
-                <Amount value={stats.totalBalance} whole />
-              </div>
-            )}
-            <div className="mt-5 grid grid-cols-3 gap-2">
-              <MiniStat
-                icon={<ArrowDownLeft className="h-3.5 w-3.5" />}
-                label="In"
-                value={stats.monthlyIncome}
-                tone="in"
-                loading={loading}
-              />
-              <MiniStat
-                icon={<ArrowUpRight className="h-3.5 w-3.5" />}
-                label="Out"
-                value={stats.monthlyExpenses}
-                tone="out"
-                loading={loading}
-              />
-              <MiniStat
-                icon={<TrendingUp className="h-3.5 w-3.5" />}
-                label="Invested"
-                value={stats.monthlyInvested}
-                tone="inv"
-                loading={loading}
-              />
-            </div>
-          </section>
-
-          {/* Cash flow */}
-          <section className="widget p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <span className="eyebrow">Cash flow this month</span>
-                <div className="mt-1.5 text-2xl">
-                  {loading ? (
-                    <Skeleton className="h-7 w-32" />
-                  ) : (
-                    <Amount
-                      value={stats.netCashFlow}
-                      showSign
-                      whole
-                      className={stats.netCashFlow >= 0 ? 'text-income' : 'text-chart-2'}
-                    />
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {spendShare === null
-                    ? `${stats.transactionCount} transactions so far`
-                    : `You spent ${spendShare}% of what came in · ${stats.transactionCount} transactions`}
-                </p>
-              </div>
-              <Link
-                to="/analytics"
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary px-3 text-xs font-medium hover:bg-accent"
-              >
-                Analyse
-                <ArrowRight className="h-3 w-3" />
-              </Link>
-            </div>
-
-            <div className="mt-5 flex h-3 w-full gap-1 overflow-hidden rounded-full">
-              {loading ? (
-                <Skeleton className="h-3 w-full rounded-full" />
-              ) : (
-                flow.map((f) =>
-                  f.value > 0 ? (
-                    <div
-                      key={f.key}
-                      className={cn('h-full min-w-1.5 basis-0 rounded-full', f.bar)}
-                      style={{ flexGrow: f.value }}
-                    />
-                  ) : null
-                )
-              )}
-              {!loading && flowTotal <= 0 && <div className="h-full w-full rounded-full bg-secondary" />}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">
-              {flow.map((f) => (
-                <div key={f.key} className="flex items-center gap-1.5 text-xs">
-                  <span className={cn('h-2 w-2 rounded-full', f.bar)} />
-                  <span className="text-muted-foreground">{f.label}</span>
-                  <span className="font-semibold tabular-nums">
-                    {formatINR(f.value, { compact: true })}
+          {balance.failed ? (
+            <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+              <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load balances and cash flow.</AlertDescription>
+              <Button variant="outline" size="sm" onClick={balance.reload}>Retry</Button>
+            </Alert>
+          ) : (
+            <>
+              {/* Balance hero */}
+              <section className="widget relative overflow-hidden p-5 sm:p-6">
+                <div className="flex items-center justify-between">
+                  <span className="eyebrow">Total balance</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-foreground/75 dark:text-muted-foreground">
+                    <Landmark className="h-3 w-3" />
+                    Linked accounts
                   </span>
                 </div>
-              ))}
-            </div>
-          </section>
+                {loading ? (
+                  <Skeleton className="mt-3 h-11 w-52" />
+                ) : (
+                  <div className="mt-2 text-[40px] leading-none sm:text-5xl">
+                    <Amount value={stats.totalBalance} whole />
+                  </div>
+                )}
+                <div className="mt-5 grid grid-cols-3 gap-2">
+                  <MiniStat
+                    icon={<ArrowDownLeft className="h-3.5 w-3.5" />}
+                    label="In"
+                    value={stats?.monthlyIncome}
+                    tone="in"
+                    loading={loading}
+                  />
+                  <MiniStat
+                    icon={<ArrowUpRight className="h-3.5 w-3.5" />}
+                    label="Out"
+                    value={stats?.monthlyExpenses}
+                    tone="out"
+                    loading={loading}
+                  />
+                  <MiniStat
+                    icon={<TrendingUp className="h-3.5 w-3.5" />}
+                    label="Invested"
+                    value={stats?.monthlyInvested}
+                    tone="inv"
+                    loading={loading}
+                  />
+                </div>
+              </section>
 
+              {/* Cash flow */}
+              <section className="widget p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="eyebrow">Cash flow this month</span>
+                    <div className="mt-1.5 text-2xl">
+                      {loading ? (
+                        <Skeleton className="h-7 w-32" />
+                      ) : (
+                        <Amount
+                          value={stats.netCashFlow}
+                          showSign
+                          whole
+                          className={stats.netCashFlow >= 0 ? 'text-[#08723d] dark:text-income' : 'text-[#b3321a] dark:text-chart-2'}
+                        />
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {loading ? null : spendShare === null
+                        ? `${stats.transactionCount} transactions so far`
+                        : `You spent ${spendShare}% of what came in · ${stats.transactionCount} transactions`}
+                    </p>
+                  </div>
+                  <Link
+                    to="/analytics"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary px-3 text-xs font-medium hover:bg-accent"
+                  >
+                    Analyse
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+
+                <div className="mt-5 flex h-3 w-full gap-1 overflow-hidden rounded-full">
+                  {loading ? (
+                    <Skeleton className="h-3 w-full rounded-full" />
+                  ) : (
+                    flow.map((f) =>
+                      f.value > 0 ? (
+                        <div
+                          key={f.key}
+                          className={cn('h-full min-w-1.5 basis-0 rounded-full', f.bar)}
+                          style={{ flexGrow: f.value }}
+                        />
+                      ) : null
+                    )
+                  )}
+                  {!loading && flowTotal <= 0 && <div className="h-full w-full rounded-full bg-secondary" />}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">
+                  {flow.map((f) => (
+                    <div key={f.key} className="flex items-center gap-1.5 text-xs">
+                      <span className={cn('h-2 w-2 rounded-full', f.bar)} />
+                      <span className="text-muted-foreground">{f.label}</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatINR(f.value, { compact: true })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+          {breakdown.failed && (
+            <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+              <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load spending categories.</AlertDescription>
+              <Button variant="outline" size="sm" onClick={breakdown.reload}>Retry</Button>
+            </Alert>
+          )}
           {/* Where it went */}
           {categories.length > 0 && (
             <section className="widget p-5 sm:p-6">
@@ -397,7 +381,12 @@ function Dashboard() {
             </Link>
           </div>
 
-          {loading ? (
+          {activity.failed ? (
+            <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
+              <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load recent activity.</AlertDescription>
+              <Button variant="outline" size="sm" onClick={activity.reload}>Retry</Button>
+            </Alert>
+          ) : activity.loading ? (
             <div className="space-y-1 px-2 pb-3 pt-2">
               {Array.from({ length: 5 }).map((_, i) => (
                 <div key={i} className="flex items-center justify-between px-3 py-2.5">
@@ -453,11 +442,11 @@ function Dashboard() {
 
 const CATEGORY_BARS = ['bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5', 'bg-chart-1'];
 const CATEGORY_TINTS = [
-  'bg-chart-2/15 text-chart-2',
-  'bg-chart-3/15 text-chart-3',
-  'bg-chart-4/15 text-chart-4',
-  'bg-chart-5/15 text-chart-5',
-  'bg-chart-1/15 text-chart-1',
+  'bg-chart-2/15 text-foreground dark:text-chart-2',
+  'bg-chart-3/15 text-foreground dark:text-chart-3',
+  'bg-chart-4/15 text-foreground dark:text-chart-4',
+  'bg-chart-5/15 text-foreground dark:text-chart-5',
+  'bg-chart-1/15 text-foreground dark:text-chart-1',
 ];
 
 function groupByDay(txns: Transaction[]) {
@@ -539,7 +528,7 @@ function Row({
       <Amount
         value={amount}
         showSign={credit}
-        className={cn('shrink-0 text-[15px]', credit ? 'text-income' : 'text-foreground')}
+        className={cn('shrink-0 text-[15px]', credit ? 'text-[#08723d] dark:text-income' : 'text-foreground')}
       />
     </div>
   );
