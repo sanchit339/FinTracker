@@ -4,6 +4,7 @@ import {
   AreaChart,
   Bar,
   BarChart,
+  Legend,
   CartesianGrid,
   Cell,
   Pie,
@@ -105,6 +106,17 @@ interface CreditCardRepayments {
   count: number;
 }
 
+interface CardSummaryRow {
+  card: string;
+  bank: string | null;
+  last4: string | null;
+  spend: number;
+  repayments: number;
+  outstanding: number;
+  spendCount: number;
+  repaymentCount: number;
+}
+
 interface DailySpendingItem {
   day: number | string;
   expense: number;
@@ -113,6 +125,7 @@ interface DailySpendingItem {
 
 interface AnalyticsData {
   creditCardRepayments?: CreditCardRepayments;
+  cardSummary?: CardSummaryRow[];
   summary: AnalyticsSummary;
   mostSpentCategory: MostSpentCategory | null;
   categoryBreakdown: CategoryBreakdownItem[];
@@ -145,6 +158,7 @@ interface OverviewSummary {
 
 interface OverviewData {
   creditCardRepayments?: CreditCardRepayments;
+  cardSummary?: CardSummaryRow[];
   summary: OverviewSummary;
   monthlyTrends: MonthlyTrend[];
   categoryBreakdown: CategoryBreakdownItem[];
@@ -176,6 +190,12 @@ const cashFlowChartConfig: ChartConfig = {
   income: { label: 'Income', color: INCOME },
   expenses: { label: 'Expenses', color: EXPENSE },
   invested: { label: 'Invested', color: INVESTED },
+};
+
+const cardChartConfig: ChartConfig = {
+  spend: { label: 'Spend', color: 'var(--chart-2)' },
+  repayments: { label: 'Repayments', color: 'var(--chart-1)' },
+  outstanding: { label: 'Outstanding', color: 'var(--chart-3)' },
 };
 
 const dailyChartConfig: ChartConfig = {
@@ -248,6 +268,8 @@ function Analytics() {
   const spendingCategories = activeCategories.filter((c) => !c.excludedFromSpending);
   const repayments =
     viewMode === 'overview' ? overview?.creditCardRepayments : analytics?.creditCardRepayments;
+  const cardSummary =
+    (viewMode === 'overview' ? overview?.cardSummary : analytics?.cardSummary) || [];
 
   const fixedVariable = useMemo(() => {
     let fixed = 0;
@@ -592,6 +614,55 @@ function Analytics() {
                     <span className="text-muted-foreground">
                       {repayments.count} {repayments.count === 1 ? 'payment' : 'payments'} · Credit Card Bill
                     </span>
+                  </div>
+                )}
+                {cardSummary.length > 0 && (
+                  <div className="sm:col-span-2 space-y-3">
+                    <div>
+                      <div className="text-sm font-medium">Card spend, repayments and outstanding</div>
+                      <p className="text-xs text-muted-foreground">
+                        Outstanding is spend minus repayments from tracked transactions, not the bank statement balance. A negative amount means the card was overpaid.
+                      </p>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <ChartContainer config={cardChartConfig} className="h-[240px] min-w-[280px]">
+                        <BarChart data={cardSummary} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                          <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                          <XAxis dataKey="card" tickLine={false} axisLine={false} fontSize={11} interval={0} />
+                          <YAxis tickFormatter={formatAxisRupee} tickLine={false} axisLine={false} width={56} fontSize={12} />
+                          <ChartTooltip content={<ChartTooltipContent valueFormatter={(v) => formatINR(v)} />} />
+                          <Legend />
+                          <Bar dataKey="spend" name="Spend" fill="var(--chart-2)" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="repayments" name="Repayments" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="outstanding" name="Outstanding" fill="var(--chart-3)" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ChartContainer>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="text-left text-muted-foreground">
+                            <th className="py-1 pr-2 font-medium">Card</th>
+                            <th className="py-1 px-2 text-right font-medium">Spend</th>
+                            <th className="py-1 px-2 text-right font-medium">Repayments</th>
+                            <th className="py-1 pl-2 text-right font-medium">Outstanding</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cardSummary.map((row) => (
+                            <tr key={row.card} className="border-t">
+                              <td className="py-1.5 pr-2 font-medium whitespace-nowrap">{row.card}</td>
+                              <td className="py-1.5 px-2 text-right tabular-nums">{formatINR(row.spend)}</td>
+                              <td className="py-1.5 px-2 text-right tabular-nums">{formatINR(row.repayments)}</td>
+                              <td className="py-1.5 pl-2 text-right tabular-nums">
+                                {formatINR(row.outstanding)}
+                                {row.outstanding < 0 ? ' overpaid' : ''}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </CardContent>

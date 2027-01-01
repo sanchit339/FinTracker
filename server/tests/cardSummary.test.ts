@@ -1,0 +1,142 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildCardSummary, UNASSIGNED_CARD, type CardTransaction } from '../services/cardSummary.js';
+
+let nextId = 1;
+function tx(partial: Partial<CardTransaction> & Pick<CardTransaction, 'type' | 'amount' | 'transaction_date'>): CardTransaction {
+    return {
+        id: nextId++,
+        description: '',
+        merchant: null,
+        bank_name: 'HDFC Bank',
+        account_number_masked: '9791',
+        category_name: null,
+        category_user_id: null,
+        category_is_system: null,
+        ...partial
+    };
+}
+
+const repayment = { category_name: 'Credit Card Bill', category_user_id: null, category_is_system: true };
+
+test('AU purchases count as card spend and AU payment alerts count as repayments', () => {
+    const rows = [
+        tx({ type: 'DEBIT', amount: 100, transaction_date: '2026-12-02T10:00:00', bank_name: 'AU Bank', account_number_masked: 'xx3150', description: 'Spent at UPI/SHOP' }),
+        tx({ type: 'DEBIT', amount: 50, transaction_date: '2026-12-03T10:00:00', bank_name: 'AU Bank', account_number_masked: null, description: 'Spent at UPI/SHOP' }),
+        tx({ type: 'CREDIT', amount: 20, transaction_date: '2026-12-04T10:00:00', bank_name: 'AU Bank', account_number_masked: 'xx3150', description: 'Refund at UPI/SHOP' }),
+        tx({
+            type: 'CREDIT', amount: 80, transaction_date: '2026-12-05T10:00:00', bank_name: 'AU Bank',
+            account_number_masked: null, description: 'AU Bank Credit Card Payment Alert', ...repayment
+        })
+    ];
+    const summary = buildCardSummary(rows);
+    assert.equal(summary.length, 1);
+    assert.deepEqual(summary[0], {
+        card: 'AU ••3150',
+        bank: 'AU',
+        last4: '3150',
+        spend: 130,
+        repayments: 80,
+        outstanding: 50,
+        spendCount: 2,
+        repaymentCount: 1
+    });
+});
+
+test('HDFC card purchases are spend on that card, not repayments', () => {
+    const summary = buildCardSummary([
+        tx({
+            type: 'DEBIT', amount: 750, transaction_date: '2026-08-09T08:22:23',
+            description: 'Payment to inform you that Rs. 750.00 has been debited from your HDFC Bank Credit Card ending 9673 towards BERSHKA',
+            category_name: 'Shopping'
+        })
+    ]);
+    assert.equal(summary[0].card, 'HDFC ••9673');
+    assert.equal(summary[0].spend, 750);
+    assert.equal(summary[0].repayments, 0);
+    assert.equal(summary[0].outstanding, 750);
+});
+
+test('a bank debit and the matching AU payment alert are counted once', () => {
+    const summary = buildCardSummary([
+        tx({
+            type: 'DEBIT', amount: 15083.65, transaction_date: '2026-12-02T13:40:27',
+            description: 'Payment to ***********bdpg@kotakpay (Gokiwi Tech Private Limited)', ...repayment
+        }),
+        tx({
+            type: 'CREDIT', amount: 15083.65, transaction_date: '2026-12-02T13:40:28',
+            bank_name: 'AU Bank', account_number_masked: null,
+            description: 'AU Bank Credit Card Payment Alert', ...repayment
+        }),
+        tx({ type: 'DEBIT', amount: 10, transaction_date: '2026-11-01T10:00:00', bank_name: 'AU Bank', account_number_masked: 'xx3150', description: 'Spent at UPI/SHOP' })
+    ]);
+    const au = summary.find(r => r.card === 'AU ••3150')!;
+    assert.equal(au.repayments, 15083.65);
+    assert.equal(au.repaymentCount, 1);
+    assert.equal(summary.some(r => r.card === UNASSIGNED_CARD), false);
+});
+
+test('nearby payments with different amounts are not treated as the same payment', () => {
+    const summary = buildCardSummary([
+        tx({
+            type: 'DEBIT', amount: 12228.19, transaction_date: '2026-10-30T04:02:39',
+            description: 'Payment to *****club@axisb (CRED Club)', ...repayment
+        }),
+        tx({
+            type: 'CREDIT', amount: 12232.19, transaction_date: '2026-10-30T04:02:43',
+            bank_name: 'AU Bank', account_number_masked: null, description: 'AU Bank Credit Card Payment Alert', ...repayment
+        }),
+        tx({ type: 'DEBIT', amount: 1, transaction_date: '2026-10-01T10:00:00', bank_name: 'AU Bank', account_number_masked: 'xx3150', description: 'Spent at UPI/SHOP' })
+    ]);
+    assert.equal(summary.find(r => r.card === 'AU ••3150')!.repayments, 12232.19);
+    assert.equal(summary.find(r => r.card === UNASSIGNED_CARD)!.repayments, 12228.19);
+});
+
+test('bank repayments that do not name a card stay unassigned', () => {
+    const summary = buildCardSummary([
+        tx({
+            type: 'DEBIT', amount: 12989, transaction_date: '2026-12-05T07:13:29',
+            description: 'Payment to ***********bdpg@kotakpay (Gokiwi Tech Private Limited)', ...repayment
+        }),
+        tx({
+            type: 'DEBIT', amount: 6405.18, transaction_date: '2026-01-02T02:19:40',
+            description: 'Payment to cred.club@axisb CRED Club', ...repayment
+        }),
+        tx({
+            type: 'CREDIT', amount: 1.5, transaction_date: '2026-08-23T08:43:02',
+            description: 'Payment from GoKiwi Tech Private Ltd (kiwicashback@axisbank)',
+            category_name: 'Digital Payments', category_is_system: true
+        })
+    ]);
+    assert.equal(summary.length, 1);
+    assert.equal(summary[0].card, UNASSIGNED_CARD);
+    assert.equal(summary[0].repayments, 19394.18);
+    assert.equal(summary[0].repaymentCount, 2);
+});
+
+test('a repayment description that names the card is attributed to it', () => {
+    const summary = buildCardSummary([
+        tx({
+            type: 'DEBIT', amount: 500, transaction_date: '2026-12-01T10:00:00',
+            description: 'Payment to HDFC Bank Credit Card ending 9673', ...repayment
+        })
+    ]);
+    assert.equal(summary[0].card, 'HDFC ••9673');
+    assert.equal(summary[0].repayments, 500);
+});
+
+test('period filter keeps card identity from alerts outside the period', () => {
+    const rows = [
+        tx({ type: 'DEBIT', amount: 40, transaction_date: '2026-11-02T10:00:00', bank_name: 'AU Bank', account_number_masked: 'xx3150', description: 'Spent at UPI/SHOP' }),
+        tx({ type: 'DEBIT', amount: 70, transaction_date: '2026-12-02T10:00:00', bank_name: 'AU Bank', account_number_masked: null, description: 'Spent at UPI/SHOP' }),
+        tx({
+            type: 'CREDIT', amount: 70, transaction_date: '2026-12-03T10:00:00', bank_name: 'AU Bank',
+            account_number_masked: null, description: 'AU Bank Credit Card Payment', ...repayment
+        })
+    ];
+    const summary = buildCardSummary(rows, { start: '2026-12-01', endExclusive: '2027-01-01' });
+    assert.equal(summary[0].card, 'AU ••3150');
+    assert.equal(summary[0].spend, 70);
+    assert.equal(summary[0].repayments, 70);
+    assert.equal(summary[0].outstanding, 0);
+});

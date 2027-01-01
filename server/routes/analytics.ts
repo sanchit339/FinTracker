@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
 import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
+import { buildCardSummary } from '../services/cardSummary.js';
 
 const router = Router();
 
@@ -79,6 +80,32 @@ function parseMonthQuery(monthParam: unknown): CalendarMonthRange | null {
 }
 
 const REPAYMENT_SQL = '(NOT ' + NON_REPAYMENT_SQL + ')';
+
+// Card spend and repayments for the per-card chart. Period bounds are optional.
+async function loadCardSummary(userId: number, start?: string, endExclusive?: string) {
+    const result = await pool.query(
+        `
+            SELECT
+                t.id,
+                t.type,
+                t.amount,
+                t.transaction_date,
+                t.description,
+                t.merchant,
+                a.bank_name,
+                a.account_number_masked,
+                c.name AS category_name,
+                c.user_id AS category_user_id,
+                c.is_system AS category_is_system
+            FROM transactions t
+            LEFT JOIN accounts a ON t.account_id = a.id
+            LEFT JOIN categories c ON t.category_id = c.id
+            WHERE t.user_id = $1
+        `,
+        [userId]
+    );
+    return buildCardSummary(result.rows, start && endExclusive ? { start, endExclusive } : undefined);
+}
 
 // Show repayments separately, like investments, without including them in spending.
 // Only debits are counted: AU card credits record the other side of the same payment.
@@ -239,6 +266,7 @@ router.get('/overview', async (req: Request, res: Response) => {
             monthlyTrends,
             categoryBreakdown: appendRepaymentCategory(categoryBreakdown, creditCardRepayments),
             creditCardRepayments,
+            cardSummary: await loadCardSummary(userId),
             mostSpentCategory,
             highlights: {
                 bestSavingsMonth,
@@ -431,6 +459,7 @@ router.get('/stats', async (req: Request, res: Response) => {
             mostSpentCategory,
             categoryBreakdown: appendRepaymentCategory(categoryBreakdown, creditCardRepayments),
             creditCardRepayments,
+            cardSummary: await loadCardSummary(userId, start, endExclusive),
             topCategories,
             dailyPattern,
             dailySpending
