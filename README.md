@@ -20,7 +20,7 @@ FinTrack reads HDFC Bank and AU Bank transaction alert emails from your Gmail, f
 | Bank    | Sender(s)                                                         |
 | ------- | ----------------------------------------------------------------- |
 | HDFC    | `alerts@hdfcbank.bank.in`                                         |
-| AU Bank | `aucreditcard.alerts@aubank.in`, `creditcards.alerts@aubank.in`   |
+| AU Bank | `aucreditcard.alerts@aubank.in`, `aucreditcards.alerts@aubank.in`, `creditcard.alerts@aubank.in`, `creditcards.alerts@aubank.in`, `creditcards.alert@aubank.in`, `aucreditcardalerts@au.bank.in`, `aucreditcardsalerts@au.bank.in`, `creditcardalerts@au.bank.in`, `creditcardsalert@au.bank.in`, `creditcardsalerts@au.bank.in`. Since 10 Dec 2026 alerts come from the au.bank.in addresses. Any other AU sender is also picked up when the subject is "AU Bank Credit Card Transaction Alert" or "AU Bank Credit Card Payment Alert". |
 
 Senders are configured in `server/config/gmail.ts`, and parsing lives in `server/services/emailParser.ts`. Adding a bank means adding a sender filter and a parser there. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

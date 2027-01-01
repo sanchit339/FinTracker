@@ -141,7 +141,8 @@ class GmailService {
     private buildAuFromQuery(): string {
         const auFilters = gmailConfig.bankEmailFilters?.['AU Bank'];
         const fromList = Array.isArray(auFilters?.from) ? auFilters.from.filter(Boolean) : [];
-        const senderClauses = fromList.map(sender => `from:${sender}`);
+        const extra = Array.isArray(auFilters?.extraQueries) ? auFilters.extraQueries.filter(Boolean) : [];
+        const senderClauses = [...fromList.map(sender => `from:${sender}`), ...extra];
         return senderClauses.length > 0
             ? `(${[...new Set(senderClauses)].join(' OR ')})`
             : 'from:creditcards.alerts@aubank.in';
@@ -155,6 +156,8 @@ class GmailService {
             for (const sender of fromList) {
                 senderClauses.push(`from:${sender}`);
             }
+            const extra = Array.isArray(filters?.extraQueries) ? filters.extraQueries.filter(Boolean) : [];
+            senderClauses.push(...extra);
         }
         return senderClauses.length > 0
             ? `(${[...new Set(senderClauses)].join(' OR ')})`

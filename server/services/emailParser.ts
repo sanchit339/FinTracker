@@ -412,9 +412,13 @@ class EmailParser {
                 console.log('✗ Amount/type not found');
             }
 
-            const cardMatch = body.match(/AU Credit Card\s+([xX*]{2,}\d{3,6})/i);
+            // "AU Credit Card xx3150", older "AU Bank Credit Card xx3150",
+            // and payment alerts "credited to your Card xx3150".
+            const cardMatch =
+                body.match(/AU\s+(?:Bank\s+)?Credit\s+Card\s+([xX*]{2,}\s?\d{3,6})/i) ||
+                body.match(/\bCard\s+([xX*]{2,}\s?\d{3,6})/i);
             if (cardMatch) {
-                transaction.accountNumber = cardMatch[1];
+                transaction.accountNumber = cardMatch[1].replace(/\s+/g, '').toLowerCase();
                 console.log('✓ Card:', transaction.accountNumber);
             }
 
@@ -448,8 +452,26 @@ class EmailParser {
                 }
             }
 
+            // Payment alerts: "Payment of Rs.16,172.33 was credited to your Card xx3150 on 01/01/2027."
+            // No merchant and a DD/MM/YYYY date, so the merchant/date pattern above does not apply.
+            const slashDateMatch = body.match(/\bon\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/i);
+            if (slashDateMatch && transaction.date === receivedAt) {
+                const day = parseInt(slashDateMatch[1], 10);
+                const monthIndex = parseInt(slashDateMatch[2], 10) - 1;
+                const year = parseInt(slashDateMatch[3], 10);
+                if (day >= 1 && day <= 31 && monthIndex >= 0 && monthIndex <= 11) {
+                    transaction.date = this.buildDateWithReceivedTime(day, monthIndex, year, receivedAt);
+                    console.log('✓ Transaction Date (DD/MM/YYYY):', transaction.date.toISOString());
+                }
+            }
+
             if (!transaction.description) {
-                transaction.description = subject || 'AU Bank Credit Card Transaction';
+                if (/payment alert/i.test(subject || '') || /payment of\s+(?:rs\.?|inr)\s*[\d,]+.*credited to your card/i.test(body)) {
+                    transaction.description = 'AU Bank Credit Card Payment';
+                    transaction.merchant = transaction.merchant || 'AU Bank Credit Card Payment';
+                } else {
+                    transaction.description = subject || 'AU Bank Credit Card Transaction';
+                }
             }
 
             if (!transaction.amount || !transaction.type) {
@@ -479,6 +501,24 @@ class EmailParser {
         }
     }
 
+    // AU Bank credit-card alerts come from several mailboxes on aubank.in and,
+    // since 10 Dec 2026, on au.bank.in, e.g. aucreditcardsalerts@au.bank.in.
+    // Also accept any AU sender when the subject is an AU credit-card alert,
+    // so a new mailbox variant is still parsed. Marketing, statements and
+    // support mail from AU do not use these subjects.
+    private isAuBankAlert(fromLower: string, subject: string): boolean {
+        const address = (fromLower.match(/<([^>]+)>/)?.[1] || fromLower).trim();
+        const at = address.lastIndexOf('@');
+        if (at < 0) return false;
+        const local = address.slice(0, at);
+        const domain = address.slice(at + 1);
+        if (domain !== 'aubank.in' && domain !== 'au.bank.in') return false;
+
+        if (/^(?:au)?credit_?cards?\.?alerts?$/.test(local)) return true;
+
+        return /AU Bank Credit Card (?:Transaction|Payment) Alert/i.test(subject);
+    }
+
     // Route by sender. HDFC savings alerts and AU credit-card alerts.
     parseEmail(emailData: EmailData): ParsedTransaction | EmailParseError | null {
         const { from } = emailData;
@@ -487,10 +527,7 @@ class EmailParser {
 
         const fromLower = from.toLowerCase();
 
-        if (
-            fromLower.includes('aucreditcard.alerts@aubank.in') ||
-            fromLower.includes('creditcards.alerts@aubank.in')
-        ) {
+        if (this.isAuBankAlert(fromLower, emailData.subject || '')) {
             return this.parseAU(emailData);
         }
 
