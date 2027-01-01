@@ -1,5 +1,7 @@
 import { Transaction } from './patternEngine.js';
 
+export const MIN_CLUSTER_DEBITS = 30;
+
 export interface ClusterMember {
     transactionId: number;
     distance: number;
@@ -104,7 +106,7 @@ const buildFeatureRows = (transactions: Transaction[]): FeatureRow[] => {
 
     return transactions.map((transaction) => {
         const date = new Date(transaction.transaction_date);
-        const weekday = date.getDay();
+        const weekday = new Date(date.getTime() + 330 * 60000).getUTCDay();
         const hour = getIstHour(date);
         const merchantKey = normalizeMerchantKey(transaction);
         const amount = toNumber(transaction.amount);
@@ -274,7 +276,7 @@ const summarizeCluster = (clusterRows: FeatureRow[], clusterIndex: number): Tran
 };
 
 export const buildTransactionClusters = (transactions: Transaction[]): ClusteringResult => {
-    if (transactions.length < 30) {
+    if (transactions.length < MIN_CLUSTER_DEBITS) {
         return {
             clusters: [],
             skipped: true,

@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
-import { BrainCircuit, Lightbulb, Play, RefreshCw, Sparkles } from '@/components/icons/lucide-compat';
-import { toast } from 'sonner';
+import { useState } from 'react';
+import { Lightbulb, Play, RefreshCw } from '@/components/icons/lucide-compat';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -8,10 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useApiQuery } from '@/lib/use-api-query';
-import { formatINR } from '@/lib/format';
-
-const isInsightsEnabled =
-  String(import.meta.env.VITE_ENABLE_HYBRID_INSIGHTS || 'false').toLowerCase() === 'true';
+import { formatINR, formatISTDateTime } from '@/lib/format';
 
 interface TopCategory {
   name: string;
@@ -25,7 +21,16 @@ interface InsightsSummary {
   avgDailySpend: number;
   daysWithSpend: number;
   topCategory: TopCategory | null;
-  generatedAt?: string;
+  reportVersion: number;
+  transactionCount: number;
+  debitTransactionCount: number;
+  totalInvested: number;
+  windowStart: string;
+  windowThrough: string;
+  windowDebitCount: number;
+  minimumDebits: number;
+  clustersReused: boolean;
+  clusterBuiltAt: string | null;
 }
 
 interface Pattern {
@@ -34,15 +39,22 @@ interface Pattern {
   patternType: string;
   confidence: number;
   impactScore: number;
+  metadata: {
+    currentWindowSpend?: number;
+    previousWindowSpend?: number;
+    merchantSpend?: number;
+    totalDebit?: number;
+    averageAmount?: number;
+  };
 }
 
 interface Cluster {
   key: string;
   label: string;
-  description: string;
   transactionCount: number;
   avgAmount: number;
   totalAmount: number;
+  metadata: { dominantMerchant: string; dominantTimeBucket: string };
 }
 
 interface SnapshotData {
@@ -50,17 +62,31 @@ interface SnapshotData {
   summary: InsightsSummary;
   patterns: Pattern[];
   clusters: Cluster[];
-  generatedAt?: string;
+  generatedAt: string;
+  month: string;
+  run: { id: number; triggerSource: string };
+  stale?: boolean;
+  needsRefresh?: boolean;
 }
 
 interface InsightsStatus {
-  latestRun?: { trigger_source?: string };
+  latestRun?: { id: number; status: string; trigger_source: string };
 }
 
 function readSnapshot(value: SnapshotData) {
   if (typeof value.available !== 'boolean' || (value.available &&
     (!value.summary || !Array.isArray(value.patterns) || !Array.isArray(value.clusters)))) {
     throw new Error('Invalid insights snapshot');
+  }
+  if (value.available && value.summary.reportVersion !== 2) {
+    return { ...value, available: false, needsRefresh: true };
+  }
+  if (value.available && (!value.run || !value.generatedAt ||
+    !value.summary.windowThrough || !value.summary.windowStart ||
+    ![value.summary.netSavings, value.summary.totalExpenses, value.summary.avgDailySpend,
+      value.summary.windowDebitCount, value.summary.minimumDebits].every(Number.isFinite) ||
+    value.patterns.some(p => !p.metadata) || value.clusters.some(c => !c.metadata))) {
+    throw new Error('Incomplete spending report');
   }
   return value;
 }
@@ -69,17 +95,37 @@ function readStatus(value: InsightsStatus) {
   return value;
 }
 
-function Insights() {
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+function calendarLabel(date: string) {
+  return new Date(date + 'T00:00:00Z').toLocaleDateString('en-IN', {
+    timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
   });
+}
+
+function explain(pattern: Pattern) {
+  const evidence = pattern.metadata;
+  switch (pattern.patternType) {
+    case 'SPEND_SPIKE':
+      return `${formatINR(evidence.currentWindowSpend)} in the final 30 days of this period, compared with ${formatINR(evidence.previousWindowSpend)} in the preceding 30. Check for one-off purchases before changing your budget.`;
+    case 'MERCHANT_CONCENTRATION':
+      return `${formatINR(evidence.merchantSpend)} of ${formatINR(evidence.totalDebit)} spent here. Review these purchases for repeat charges.`;
+    case 'RECURRING_SPEND':
+      return `${pattern.description} Average payment ${formatINR(evidence.averageAmount)}. Check whether you still use this service.`;
+    default:
+      return pattern.description;
+  }
+}
+
+function Insights() {
+  const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
+  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const valid = /^\d{4}-\d{2}$/.test(selectedMonth) && selectedMonth >= '1000-01' && selectedMonth <= currentMonth;
   const statusQuery = useApiQuery('/api/insights/status', readStatus);
   const snapshotQuery = useApiQuery(
-    `/api/insights/snapshot?month=${encodeURIComponent(selectedMonth)}`,
+    `/api/insights/snapshot?month=${encodeURIComponent(valid ? selectedMonth : currentMonth)}`,
     readSnapshot,
   );
-  const snapshot = snapshotQuery.data?.available ? snapshotQuery.data : null;
+  const snapshot = valid && snapshotQuery.data?.available && snapshotQuery.data.month === selectedMonth
+    ? snapshotQuery.data : null;
   const status = statusQuery.data;
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -103,239 +149,180 @@ function Insights() {
         throw new Error(err.error || 'Failed to run insights computation');
       }
 
-      toast.success('Insights updated');
+      // Re-fetch the persisted results before presenting a successful update.
       snapshotQuery.reload();
       statusQuery.reload();
     } catch (runError: any) {
       const msg = runError.message || 'Failed to run insights computation';
       setError(msg);
-      toast.error(msg);
+      statusQuery.reload();
     } finally {
       setRunning(false);
     }
   };
 
-  const suggestions = useMemo<string[]>(() => {
-    if (!snapshot?.summary) return [];
-    const items: string[] = [];
-    const { summary } = snapshot;
+  const summary = snapshot?.summary;
+  const latest = status?.latestRun;
+  const unavailable = statusQuery.httpStatus === 404 && snapshotQuery.httpStatus === 404;
+  const hasGroups = Boolean(snapshot?.clusters.length);
+  const ranked = [...(snapshot?.patterns ?? [])].sort((a, b) => {
+    // Time habits use percentages. Only compare rupee impact for financial findings.
+    const amount = (p: Pattern) => p.patternType === 'TIME_HABIT' ? -1 : p.impactScore;
+    return amount(b) - amount(a) || b.confidence - a.confidence;
+  });
 
-    if (summary.expenseTrendPct !== null && summary.expenseTrendPct > 15) {
-      items.push(
-        `Expenses are up ${summary.expenseTrendPct}% vs last month. Consider tightening your top spend categories this week.`
-      );
-    }
-    if (summary.topCategory?.name) {
-      items.push(
-        `Your highest spend category is ${summary.topCategory.name}. Try setting a soft weekly cap for it.`
-      );
-    }
-    if (summary.avgDailySpend > 0) {
-      items.push(
-        `Your average daily spend is ${formatINR(summary.avgDailySpend)}. A 10% cut can improve monthly savings noticeably.`
-      );
-    }
-    if (items.length === 0) {
-      items.push(
-        'Insights are healthy. Keep your current spending rhythm and monitor recurring payments weekly.'
-      );
-    }
-    return items;
-  }, [snapshot]);
-
-  if (!isInsightsEnabled) {
-    return (
-      <Card>
-        <CardContent className="p-10 text-center space-y-2">
-          <BrainCircuit className="h-8 w-8 mx-auto text-muted-foreground" />
-          <h3 className="font-semibold">Insights is disabled</h3>
-          <p className="text-sm text-muted-foreground">
-            Set <code className="font-mono">VITE_ENABLE_HYBRID_INSIGHTS=true</code> to enable this page.
-          </p>
-        </CardContent>
-      </Card>
-    );
+  if (unavailable) {
+    return <Alert><AlertDescription>Spending Insights is unavailable on this server.</AlertDescription></Alert>;
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-extrabold sm:text-3xl">Spending Insights</h1>
-          <p className="text-sm text-muted-foreground">
-            Detected spending patterns and transaction clusters
-            {status?.latestRun?.trigger_source ? ` · Trigger: ${status.latestRun.trigger_source}` : ''}
-          </p>
-        </div>
-
+    <div className="space-y-5 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-extrabold sm:text-3xl">Spending Insights</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="month"
-            aria-label="Insights month"
-            disabled={running}
-            value={selectedMonth}
-            onChange={(e) => {
-              setError('');
-              setSelectedMonth(e.target.value);
-            }}
-            className="w-[165px]"
-          />
-          <Button onClick={() => runInsights(false)} disabled={running}>
+          <Input type="month" aria-label="Insights month" min="1000-01" max={currentMonth}
+            disabled={running} value={selectedMonth} aria-invalid={!valid} className="w-[185px] dark:[color-scheme:dark]"
+            onChange={(e) => { setError(''); setSelectedMonth(e.target.value); }} />
+          <Button onClick={() => runInsights()} disabled={!valid || running || snapshotQuery.loading}>
             {running ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            {running ? 'Analyzing...' : 'Run Analysis'}
-          </Button>
-          <Button variant="outline" onClick={() => runInsights(true)} disabled={running}>
-            Rebuild Clusters
+            {running ? 'Analyzing…' : snapshot ? 'Refresh analysis' : 'Run Analysis'}
           </Button>
         </div>
       </div>
 
       {error && (
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{error}{snapshot && ' Showing the previous report.'}</AlertDescription>
         </Alert>
       )}
-
-      {statusQuery.failed && (
-        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
-          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load analysis status.</AlertDescription>
-          <Button variant="outline" size="sm" onClick={statusQuery.reload}>Retry</Button>
+      {statusQuery.failed ? (
+        <Alert className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription>Could not load analysis status.</AlertDescription>
+          <Button variant="outline" size="sm" onClick={statusQuery.reload}>Retry status</Button>
         </Alert>
+      ) : !error && latest?.status === 'FAILED' && (
+        <Alert><AlertDescription>
+          The last {latest.trigger_source === 'cron' ? 'scheduled' : 'manual'} analysis for your account failed.
+          {snapshot && ' The saved report below may be out of date.'}
+        </AlertDescription></Alert>
       )}
-      {snapshotQuery.failed ? (
-        <Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-2">
-          <AlertDescription className="text-rose-800 opacity-100 dark:text-rose-300">Could not load spending insights.</AlertDescription>
+      {!valid ? (
+        <p role="alert">Choose the current month or an earlier month.</p>
+      ) : snapshotQuery.failed ? (
+        <Alert className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription>Could not load spending insights.</AlertDescription>
           <Button variant="outline" size="sm" onClick={snapshotQuery.reload}>Retry</Button>
         </Alert>
       ) : snapshotQuery.loading ? (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Card key={i}>
-              <CardContent className="p-5 space-y-2">
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-7 w-28" />
-              </CardContent>
-            </Card>
-          ))}
+        <div role="status" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <span className="sr-only">Loading spending insights</span>
+          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24" />)}
         </div>
-      ) : !snapshot ? (
+      ) : !snapshot || !summary ? (
         <Card>
-          <CardContent className="p-10 text-center space-y-3">
-            <Sparkles className="h-8 w-8 mx-auto text-muted-foreground" />
-            <h3 className="font-semibold">No insights snapshot for {selectedMonth}</h3>
-            <p className="text-sm text-muted-foreground">
-              Run the analysis to generate spending patterns and transaction clusters.
-            </p>
-            <Button onClick={() => runInsights(false)} disabled={running}>
-              Run Analysis
-            </Button>
+          <CardContent className="p-6 text-center" role="status">
+            <h2 className="font-semibold">{snapshotQuery.data?.needsRefresh
+              ? 'This report uses older spending rules'
+              : 'No saved report for this month'}</h2>
+            <p className="mt-2 text-sm text-muted-foreground">Run analysis to calculate this month’s totals and spending patterns.</p>
           </CardContent>
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            <Card>
-              <CardContent className="p-4 sm:p-5">
-                <div className="text-xs text-muted-foreground">Net Savings</div>
-                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
-                  {formatINR(snapshot.summary.netSavings)}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 sm:p-5">
-                <div className="text-xs text-muted-foreground">Total Expenses</div>
-                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
-                  {formatINR(snapshot.summary.totalExpenses)}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 sm:p-5">
-                <div className="text-xs text-muted-foreground">Avg Daily Spend</div>
-                <div className="mt-1.5 font-display text-xl sm:text-2xl font-bold tabular-nums">
-                  {formatINR(snapshot.summary.avgDailySpend)}
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {snapshot.summary.daysWithSpend} active days
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 sm:p-5">
-                <div className="text-xs text-muted-foreground">Top Category</div>
-                <div className="mt-1.5 text-lg font-bold truncate">
-                  {snapshot.summary.topCategory?.name || '—'}
-                </div>
-                {snapshot.summary.topCategory && (
-                  <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-                    {formatINR(snapshot.summary.topCategory.amount)}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+          <div className="space-y-2 text-sm text-muted-foreground" role="status">
+            <p>{snapshot.run.triggerSource === 'cron' ? 'Scheduled' : 'Manual'} report · {formatISTDateTime(snapshot.generatedAt)} IST</p>
+            {snapshot.stale && <p className="font-medium text-foreground">Outdated report. Refresh analysis to include the latest dates and transaction changes.</p>}
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Lightbulb className="h-4 w-4 text-amber-500" />
-                Actionable Suggestions
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm text-muted-foreground">
-              {suggestions.map((s, idx) => (
-                <div key={idx} className="rounded-lg border bg-muted/30 px-3.5 py-2.5 text-foreground">
-                  {s}
-                </div>
+          <section aria-label="Selected month" className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
+              {[
+                ['Net Savings', formatINR(summary.netSavings)],
+                ['Total Expenses', formatINR(summary.totalExpenses)],
+                ['Avg per spending day', summary.daysWithSpend ? formatINR(summary.avgDailySpend) : '—'],
+                ['Top Category', summary.topCategory?.name ?? '—', summary.topCategory && formatINR(summary.topCategory.amount)],
+              ].map(([label, value, detail]) => (
+                <Card key={label} className="min-w-0">
+                  <CardContent className="p-4 sm:p-5">
+                    <div className="text-xs text-muted-foreground">{label}</div>
+                    <div className={`mt-1.5 font-display font-bold tabular-nums ${value.length > 10 ? 'text-base' : 'text-xl'}`}>
+                      {value}
+                    </div>
+                    {detail && <div className="mt-1 text-xs text-muted-foreground">{detail}</div>}
+                  </CardContent>
+                </Card>
               ))}
-            </CardContent>
-          </Card>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {summary.totalInvested > 0 && `${formatINR(summary.totalInvested)} invested separately. `}
+              Expenses exclude investments and card repayments.
+            </p>
+            {!summary.debitTransactionCount && (
+              <p className="text-sm">{summary.transactionCount
+                ? 'No spending recorded this month.'
+                : 'No income, spending or investments recorded this month. Check your sync or choose another month.'}</p>
+            )}
+          </section>
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Detected Patterns</CardTitle>
-                <CardDescription>{snapshot.patterns.length} patterns identified</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {snapshot.patterns.map((p, idx) => (
-                  <div key={idx} className="rounded-lg border p-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-sm">{p.title}</span>
-                      <Badge variant="secondary" className="text-[11px] tabular-nums">
-                        {Math.round(p.confidence * 100)}% conf
-                      </Badge>
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold">Spending over 120 days</h2>
+            <p className="text-sm text-muted-foreground">
+              {calendarLabel(summary.windowStart)} – {calendarLabel(summary.windowThrough)} · {summary.windowDebitCount} eligible {summary.windowDebitCount === 1 ? 'purchase' : 'purchases'}.
+              {' '}Patterns and groups include earlier months.
+            </p>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card className="min-w-0">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base"><Lightbulb className="h-4 w-4" />Detected Patterns</CardTitle>
+                  <CardDescription>{ranked.length
+                    ? 'Rule strength reflects how closely spending matches a pattern, not the probability of a future charge.'
+                    : 'No matching patterns yet. More purchase history can help identify recurring activity.'}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {ranked.map((p) => (
+                    <div key={p.patternType + p.title} className="space-y-2 rounded-lg border p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">{p.title}</span>
+                        <Badge variant="secondary">Rule strength {Math.round(p.confidence * 100)}%</Badge>
+                      </div>
+                      <p className="text-sm text-muted-foreground">{explain(p)}</p>
                     </div>
-                    <p className="text-xs text-muted-foreground">{p.description}</p>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
+                  ))}
+                </CardContent>
+              </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Spend Clusters</CardTitle>
-                <CardDescription>{snapshot.clusters.length} behavioral groups</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {snapshot.clusters.map((c) => (
-                  <div key={c.key} className="rounded-lg border p-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-sm">{c.label}</span>
-                      <span className="text-xs font-semibold tabular-nums">
-                        {formatINR(c.totalAmount)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">{c.description}</p>
-                    <div className="text-[11px] text-muted-foreground tabular-nums">
-                      {c.transactionCount} txns · Avg {formatINR(c.avgAmount)}
-                    </div>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          </div>
+              <Card className="min-w-0">
+                <CardHeader>
+                  <CardTitle className="text-base">Spending groups</CardTitle>
+                  <CardDescription>{hasGroups
+                    ? 'Similar purchases grouped by amount, timing, merchant and category. Labels show the most common traits.'
+                    : `Grouping needs at least ${summary.minimumDebits} eligible purchases in this period. You have ${summary.windowDebitCount}.`}</CardDescription>
+                </CardHeader>
+                {hasGroups && (
+                  <CardContent className="space-y-3">
+                    {summary.clustersReused && summary.clusterBuiltAt && (
+                      <p className="text-sm text-muted-foreground">Unchanged groups from {formatISTDateTime(summary.clusterBuiltAt)} IST</p>
+                    )}
+                    {snapshot.clusters.map((c, index) => (
+                      <div key={c.key} className="space-y-2 rounded-lg border p-3.5 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                          <span>
+                            {index + 1}. {c.metadata.dominantMerchant !== 'unknown'
+                              ? c.metadata.dominantMerchant : c.metadata.dominantTimeBucket} · Avg {formatINR(c.avgAmount)}
+                          </span>
+                          <span className="tabular-nums">{formatINR(c.totalAmount)}</span>
+                        </div>
+                        <p className="text-muted-foreground">
+                          {c.label} · {c.metadata.dominantTimeBucket} · {c.transactionCount} {c.transactionCount === 1 ? 'purchase' : 'purchases'}
+                        </p>
+                      </div>
+                    ))}
+                    <Button variant="outline" onClick={() => runInsights(true)} disabled={running}>Recalculate groups</Button>
+                  </CardContent>
+                )}
+              </Card>
+            </div>
+          </section>
         </>
       )}
     </div>
