@@ -56,7 +56,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Amount } from '@/components/ui/amount';
 import { MerchantAvatar } from '@/components/ui/merchant-avatar';
-import { formatINR, formatISTDateTime, formatShortDate } from '@/lib/format';
+import { formatINR, formatISTDateTime } from '@/lib/format';
 
 interface Category {
   id: number;
@@ -74,6 +74,7 @@ interface Transaction {
   category_id?: number | null;
   category_name?: string | null;
   transaction_date: string;
+  ledger_timestamp?: string;
   balance_after?: number | null;
 }
 
@@ -100,7 +101,13 @@ function readPage(page: LedgerPage) {
       !Number.isFinite(page.aggregates?.totalExpenses)) {
     throw new Error('Incomplete transaction page');
   }
-  return page;
+  return {
+    ...page,
+    transactions: page.transactions.map((tx) => ({
+      ...tx,
+      transaction_date: tx.ledger_timestamp ?? tx.transaction_date,
+    })),
+  };
 }
 
 function readBanks(value: { banks: string[] }) {
@@ -113,7 +120,29 @@ function readCategories(value: { categories: Category[] }) {
   return value;
 }
 
-const emptyCriteria = { selectedBank: 'ALL', selectedCategory: 'ALL', startDate: '', endDate: '' };
+const emptyCriteria = { selectedBank: 'ALL', selectedCategory: 'ALL', rolling: false, startDate: '', endDate: '' };
+
+function currentMonth() {
+  const key = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
+  const [year, month] = key.split('-').map(Number);
+  return {
+    rolling: true,
+    startDate: key + '-01',
+    endDate: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+}
+
+type Dates = Pick<typeof emptyCriteria, 'startDate' | 'endDate'>;
+
+function dateError({ startDate, endDate }: Dates) {
+  if (startDate.length > 10 || endDate.length > 10) return 'Enter a four-digit year.';
+  return endDate && startDate > endDate ? 'Start must be on or before end.' : '';
+}
+
+const dayLabel = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric',
+});
+
 const emptyRows: Transaction[] = [];
 const emptyCategories: Category[] = [];
 
@@ -129,16 +158,9 @@ function pageUrl(filters: TransactionFilters, searchTerm: string, criteria: type
   if (selectedCategory !== 'ALL') params.append('categoryId', selectedCategory);
   if (selectedBank !== 'ALL') params.append('bank', selectedBank);
 
-  if (startDate) {
-    const d = new Date(startDate);
-    d.setHours(0, 0, 0, 0);
-    params.append('startDate', d.toISOString());
-  }
-  if (endDate) {
-    const d = new Date(endDate);
-    d.setHours(23, 59, 59, 999);
-    params.append('endDate', d.toISOString());
-  }
+  // Send inclusive IST calendar dates. The server computes UTC bounds.
+  if (startDate) params.append('startDate', startDate);
+  if (endDate) params.append('endDate', endDate);
 
   return `/api/banking/transactions/recent?${params}`;
 }
@@ -146,9 +168,38 @@ function pageUrl(filters: TransactionFilters, searchTerm: string, criteria: type
 function Transactions() {
   const [filters, setFilters] = useState<TransactionFilters>({ type: 'ALL', limit: 20, offset: 0 });
   const [searchTerm, setSearchTerm] = useState('');
-  const [criteria, setCriteria] = useState(emptyCriteria);
+  const [month, setMonth] = useState(currentMonth);
+  const [criteria, setCriteria] = useState(() => ({ ...emptyCriteria, ...month }));
+  const [invalidDates, setInvalidDates] = useState<Dates | null>(null);
   const [draft, setDraft] = useState(emptyCriteria);
   const { selectedBank, selectedCategory, startDate, endDate } = criteria;
+  const thisMonth = criteria.rolling;
+  const allTime = !startDate && !endDate;
+  const period = thisMonth
+    ? new Date(startDate).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
+    : allTime ? 'All Time'
+    : startDate && endDate ? `${dayLabel.format(new Date(startDate))} – ${dayLabel.format(new Date(endDate))}`
+    : startDate ? `From ${dayLabel.format(new Date(startDate))}` : `Through ${dayLabel.format(new Date(endDate))}`;
+
+  useEffect(() => {
+    function refreshMonth() {
+      const next = currentMonth();
+      if (next.startDate === month.startDate) return;
+      setMonth(next);
+      setDraft((prev) => prev.rolling ? { ...prev, ...next } : prev);
+      if (thisMonth) {
+        setCriteria((prev) => ({ ...prev, ...next }));
+        setFilters((prev) => ({ ...prev, offset: 0 }));
+      }
+    }
+    const timer = window.setInterval(refreshMonth, 60000);
+    window.addEventListener('focus', refreshMonth);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshMonth);
+    };
+  }, [month, thisMonth]);
+
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -214,17 +265,27 @@ function Transactions() {
     }
   };
 
+  function applyDates({ startDate, endDate, rolling = false }: Dates & { rolling?: boolean }) {
+    if (dateError({ startDate, endDate })) {
+      setInvalidDates({ startDate, endDate });
+      return;
+    }
+    setInvalidDates(null);
+    applyCriteria({ startDate, endDate, rolling });
+  }
+
   const clearFilters = () => {
+    setInvalidDates(null);
     setSearchTerm('');
-    setCriteria(emptyCriteria);
+    setCriteria({ ...emptyCriteria, ...month });
     setFilters((prev) => ({ ...prev, type: 'ALL', offset: 0 }));
   };
 
   const hasActiveFilters =
     filters.type !== 'ALL' ||
     Boolean(searchTerm) ||
-    Boolean(startDate) ||
-    Boolean(endDate) ||
+    !thisMonth ||
+    Boolean(invalidDates) ||
     selectedCategory !== 'ALL' ||
     selectedBank !== 'ALL';
 
@@ -345,7 +406,8 @@ function Transactions() {
     const map = new Map<string, Transaction[]>();
 
     for (const tx of transactions) {
-      const label = formatShortDate(tx.transaction_date);
+      const date = new Date(tx.transaction_date);
+      const label = Number.isNaN(date.getTime()) ? '—' : dayLabel.format(date);
       if (!map.has(label)) {
         const list: Transaction[] = [];
         map.set(label, list);
@@ -367,10 +429,17 @@ function Transactions() {
         <div>
           <h1 className="text-2xl font-extrabold sm:text-3xl">Transactions</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Every synced bank and card entry, newest first
+            <span aria-live="polite">Period · {period}</span>
           </p>
         </div>
         <AddCategory onCreated={categoryOptions.reload} />
+      </div>
+
+      <div role="group" aria-label="Transaction period" className="flex gap-2">
+        <Button size="sm" variant={thisMonth ? 'default' : 'outline'} aria-pressed={thisMonth}
+          onClick={() => applyDates(month)}>This month</Button>
+        <Button size="sm" variant={allTime ? 'default' : 'outline'} aria-pressed={allTime}
+          onClick={() => applyDates(emptyCriteria)}>All Time</Button>
       </div>
 
       {ledger.failed ? (
@@ -439,7 +508,10 @@ function Transactions() {
               <Drawer
                 open={mobileFiltersOpen}
                 onOpenChange={(open) => {
-                  if (open) setDraft(criteria);
+                  if (open) {
+                    setInvalidDates(null);
+                    setDraft(criteria);
+                  }
                   setMobileFiltersOpen(open);
                 }}
               >
@@ -486,14 +558,14 @@ function Transactions() {
                         </SelectContent>
                       </Select>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-2 gap-3 [&_input]:min-w-0 [&_input]:px-1">
                       <div className="space-y-2">
                         <Label htmlFor="filter-startDate">From</Label>
                         <Input
                           type="date"
                           id="filter-startDate"
                           value={draft.startDate}
-                          onChange={(e) => setDraft({ ...draft, startDate: e.target.value })}
+                          onChange={(e) => setDraft({ ...draft, rolling: false, startDate: e.target.value })}
                         />
                       </div>
                       <div className="space-y-2">
@@ -502,16 +574,18 @@ function Transactions() {
                           type="date"
                           id="filter-endDate"
                           value={draft.endDate}
-                          onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
+                          onChange={(e) => setDraft({ ...draft, rolling: false, endDate: e.target.value })}
                         />
                       </div>
                     </div>
+                    {dateError(draft) && <p role="alert" className="text-sm">{dateError(draft)}</p>}
                     <div className="flex gap-2 pt-2">
-                      <Button variant="outline" className="flex-1" onClick={() => setDraft(emptyCriteria)}>
+                      <Button variant="outline" className="flex-1" onClick={() => setDraft({ ...emptyCriteria, ...month })}>
                         Reset
                       </Button>
                       <Button
                         className="flex-1"
+                        disabled={Boolean(dateError(draft))}
                         onClick={() => {
                           applyCriteria(draft);
                           setMobileFiltersOpen(false);
@@ -563,19 +637,24 @@ function Transactions() {
 
               <Input
                 type="date"
-                value={startDate}
-                onChange={(e) => applyCriteria({ startDate: e.target.value })}
+                value={invalidDates?.startDate ?? startDate}
+                onChange={(e) => applyDates({ startDate: e.target.value, endDate: invalidDates?.endDate ?? endDate })}
                 className="w-[145px]"
+                aria-invalid={Boolean(invalidDates)}
                 aria-label="Start date"
               />
               <Input
                 type="date"
-                value={endDate}
-                onChange={(e) => applyCriteria({ endDate: e.target.value })}
+                value={invalidDates?.endDate ?? endDate}
+                onChange={(e) => applyDates({ endDate: e.target.value, startDate: invalidDates?.startDate ?? startDate })}
                 className="w-[145px]"
+                aria-invalid={Boolean(invalidDates)}
                 aria-label="End date"
               />
 
+              {invalidDates && (
+                <p role="alert" className="text-sm">{dateError(invalidDates)} Dates haven’t been applied.</p>
+              )}
               {hasActiveFilters && (
                 <Button variant="ghost" size="sm" onClick={clearFilters}>
                   <X className="h-3.5 w-3.5" />
