@@ -11,14 +11,65 @@ on:
 jobs:
   sync-gmail:
     runs-on: ubuntu-latest
-    
     steps:
-      - name: Trigger Vercel Gmail Sync Endpoint
+      - name: Sync Gmail and check account results
+        env:
+          VERCEL_URL: ${{ secrets.VERCEL_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        shell: python
         run: |
-          curl -X POST ${{ secrets.VERCEL_URL }}/api/cron/sync-gmail \
-               -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-               -H "Content-Type: application/json"
-        
-      - name: Check Response
-        if: failure()
-        run: echo "Gmail sync failed - check Vercel logs"
+          import http.client
+          import json
+          import os
+          import sys
+          from urllib.parse import urlsplit
+
+          # Never log response bodies or exceptions. Both can contain private data.
+          try:
+              base = urlsplit(os.environ["VERCEL_URL"])
+              token = os.environ["CRON_SECRET"]
+              if (base.scheme != "https" or not base.hostname or base.username is not None
+                      or base.query or base.fragment or not token.strip()):
+                  sys.exit("Gmail sync failed: invalid configuration.")
+
+              # A single POST, without redirects or retries.
+              conn = http.client.HTTPSConnection(base.hostname, base.port, timeout=300)
+              conn.request("POST", base.path.rstrip("/") + "/api/cron/sync-gmail", headers={
+                  "Authorization": "Bearer " + token,
+                  "Content-Type": "application/json",
+              })
+              response = conn.getresponse()
+              if not 200 <= response.status < 300:
+                  sys.exit(f"Gmail sync failed: HTTP {response.status}.")
+              body = response.read()
+          except Exception:
+              sys.exit("Gmail sync failed: request error.")
+
+          def reject_constant(_):
+              raise ValueError()
+
+          def unique_fields(pairs):
+              fields = dict(pairs)
+              if len(fields) != len(pairs):
+                  raise ValueError()
+              return fields
+
+          try:
+              payload = json.loads(body, object_pairs_hook=unique_fields, parse_constant=reject_constant)
+              results = payload["results"]
+              total, successful, failed = (results[k] for k in ("total", "successful", "failed"))
+              errors = results.get("errors", [])
+              if (payload["success"] is not True
+                      or not isinstance(errors, list) or (errors and failed == 0)
+                      or any(type(n) is not int or not 0 <= n <= 2**53 - 1 for n in (total, successful, failed))
+                      or successful + failed != total):
+                  raise ValueError()
+          except Exception:
+              sys.exit("Gmail sync failed: invalid response.")
+
+          if total == 0:
+              print("Gmail sync skipped: no connected accounts.")
+          else:
+              print(f"Gmail sync accounts: total={total} successful={successful} failed={failed}")
+              if failed:
+                  sys.exit(1)
