@@ -77,6 +77,8 @@ router.get('/transactions/recent', async (req: Request, res: Response) => {
         // 1. Data Query (with pagination)
         const query = `
             SELECT t.*, 
+                   -- Interpret the same calendar timestamp used by the date filters as IST, as in Insights.
+                   t.transaction_date AT TIME ZONE 'Asia/Kolkata' AS ledger_timestamp,
                    c.name as category_name, 
                    a.bank_name,
                    a.account_number_masked
