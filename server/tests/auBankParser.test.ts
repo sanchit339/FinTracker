@@ -38,7 +38,7 @@ test('AU spend alerts from every au.bank.in sender are parsed as debits', () => 
         assert.equal(tx.bank, 'AU Bank');
         assert.equal(tx.type, 'DEBIT');
         assert.equal(tx.amount, 80);
-        assert.equal(tx.accountNumber, 'xx0000');
+        assert.equal(tx.accountNumber, '0000');
         assert.equal(tx.merchant, 'UPI/MR JOKHULAL RAMBH');
         assert.equal(tx.date.toISOString(), '2027-01-01T09:43:23.000Z');
     }
@@ -50,7 +50,7 @@ test('AU spend alerts from older aubank.in senders still parse, including "AU Ba
         assert.ok(tx && !tx.error, from);
         assert.equal(tx.type, 'DEBIT');
         assert.equal(tx.amount, 100);
-        assert.equal(tx.accountNumber, 'xx0000');
+        assert.equal(tx.accountNumber, '0000');
         assert.equal(tx.merchant, 'UPI/KOKAN SWAD KITCHEN');
         assert.equal(tx.date.toISOString(), '2026-09-21T15:10:30.000Z');
     }
@@ -62,7 +62,7 @@ test('AU card payment alerts are parsed as credits with card and date', () => {
         assert.ok(tx && !tx.error, from);
         assert.equal(tx.type, 'CREDIT');
         assert.equal(tx.amount, 16172.33);
-        assert.equal(tx.accountNumber, 'xx0000');
+        assert.equal(tx.accountNumber, '0000');
         assert.equal(tx.description, 'AU Bank Credit Card Payment');
         // 01/01/2027 in the body, clock time from the received timestamp (IST)
         assert.equal(tx.date.toISOString(), '2027-01-01T07:51:32.000Z'); // body date, not the received day
