@@ -5,8 +5,9 @@ import { buildPatternFindings, Transaction, PatternFinding } from './patternEngi
 import { buildTransactionClusters, MIN_CLUSTER_DEBITS, TransactionCluster } from './clusterEngine.js';
 import ensureInsightsSchema from './insightsSchema.js';
 import { isRepaymentTransaction } from './creditCardRepayment.js';
+import { STORED_IST_SQL, STORED_UTC_INSTANT_SQL, istCalendarDate as calendarDate, istMonthKey } from './istTime.js';
 
-const REPORT_VERSION = 2;
+const REPORT_VERSION = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLUSTER_REBUILD_INTERVAL_MS = 7 * DAY_MS;
 const WINDOW_DAYS = 120;
@@ -36,53 +37,18 @@ const normalizeMerchantKey = (transaction: Transaction): string => {
     return raw.split(' ').slice(0, 4).join(' ');
 };
 
-interface IstParts {
-    year: number;
-    month: number;
-    day: number;
-}
-
-const getIstParts = (date: Date = new Date()): IstParts => {
-    const formatter = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    });
-
-    const parts = formatter.formatToParts(date);
-    const lookup = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-
-    return {
-        year: parseInt(lookup.year, 10),
-        month: parseInt(lookup.month, 10),
-        day: parseInt(lookup.day, 10)
-    };
-};
-
 interface MonthBounds {
     monthKey: string;
     start: Date;
     end: Date;
 }
 
-const getMonthBounds = (monthValue: string | null): MonthBounds => {
-    if (monthValue !== null && !/^\d{4}-\d{2}$/.test(monthValue)) {
+const getMonthBounds = (monthValue: string): MonthBounds => {
+    if (!/^\d{4}-\d{2}$/.test(monthValue)) {
         throw new Error('Invalid month. Expected YYYY-MM format');
     }
 
-    let year: number;
-    let month: number;
-
-    if (monthValue) {
-        const parts = monthValue.split('-').map((value) => parseInt(value, 10));
-        year = parts[0];
-        month = parts[1];
-    } else {
-        const today = getIstParts();
-        year = today.year;
-        month = today.month;
-    }
+    const [year, month] = monthValue.split('-').map(Number);
 
     if (year < 1 || !Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
         throw new Error('Invalid month. Expected YYYY-MM format');
@@ -126,16 +92,14 @@ const parseMaybeJson = (value: any, fallback: any): any => {
     }
 };
 
-const calendarDate = (instant: Date) =>
-    new Date(instant.getTime() + 330 * 60000).toISOString().slice(0, 10);
-
 // Analytics compares the stored TIMESTAMP against calendar dates. Keep those
 // boundaries independent of the application server's local time zone.
 export function reportWindow(month: string | null, now: Date) {
-    const bounds = getMonthBounds(month);
+    const bounds = getMonthBounds(month ?? istMonthKey(now));
     if (!Number.isFinite(bounds.end.getTime()) || bounds.monthKey < '1000-01' || bounds.start > now) throw new Error('Invalid month. Choose the current month or earlier.');
-    const end = new Date(Math.min(now.getTime(), bounds.end.getTime()));
-    const through = calendarDate(end);
+    // Match Analytics: the selected month includes the whole IST month,
+    // including dates later in the current month.
+    const through = calendarDate(bounds.end);
     const until = new Date(new Date(through + 'T00:00:00+05:30').getTime() + DAY_MS);
     const start = new Date(until.getTime() - WINDOW_DAYS * DAY_MS);
     return { bounds, start, until, through };
@@ -146,12 +110,12 @@ type ReportWindow = ReturnType<typeof reportWindow>;
 async function loadInputs(userId: number, window: ReportWindow) {
     const { rows } = await pool.query<Transaction>(
         `SELECT t.id, t.amount, t.type, t.description, t.merchant,
-                t.transaction_date AT TIME ZONE 'Asia/Kolkata' AS transaction_date,
+                ${STORED_UTC_INSTANT_SQL} AS transaction_date,
                 c.name AS category_name,
                 (c.user_id IS NULL AND COALESCE(c.is_system, FALSE)) AS category_is_system
          FROM transactions t
          LEFT JOIN categories c ON t.category_id = c.id
-         WHERE t.user_id = $1 AND t.transaction_date >= $2 AND t.transaction_date < $3
+         WHERE t.user_id = $1 AND ${STORED_IST_SQL} >= $2::timestamp AND ${STORED_IST_SQL} < $3::timestamp
          ORDER BY t.transaction_date, t.id`,
         [userId, calendarDate(window.start), calendarDate(window.until)]
     );
@@ -500,7 +464,7 @@ class InsightsService {
         const month = window.bounds.monthKey;
         const row = await latestReport(userId, month);
         if (!row) return { available: false, month };
-        // Legacy reports included investments and could use a different month.
+        // Prior versions used different financial or calendar boundaries.
         if (row.summary?.reportVersion !== REPORT_VERSION) {
             return { available: false, month, needsRefresh: true };
         }

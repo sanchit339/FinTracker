@@ -153,8 +153,8 @@ export interface CardSummaryPeriod {
 function inPeriod(t: CardTransaction, period?: CardSummaryPeriod): boolean {
     if (!period) return true;
     const time = timeOf(t);
-    return time >= new Date(period.start + 'T00:00:00').getTime() &&
-        time < new Date(period.endExclusive + 'T00:00:00').getTime();
+    return time >= new Date(period.start + 'T00:00:00+05:30').getTime() &&
+        time < new Date(period.endExclusive + 'T00:00:00+05:30').getTime();
 }
 
 // Match only when each side has a single best candidate. Equal evidence must

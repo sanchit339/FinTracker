@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Amount } from '@/components/ui/amount';
 import { MerchantAvatar } from '@/components/ui/merchant-avatar';
-import { formatINR, formatShortDate, formatTimeAgo } from '@/lib/format';
+import { formatINR, formatTimeAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 interface DashboardStats {
@@ -43,6 +43,7 @@ interface Transaction {
   type: 'DEBIT' | 'CREDIT';
   bank_name: string;
   transaction_date: string;
+  ledger_timestamp?: string;
 }
 
 function readStats(value: DashboardStats) {
@@ -159,6 +160,7 @@ function Dashboard() {
   };
 
   const currentMonthLabel = new Date().toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     month: 'long',
     year: 'numeric',
   });
@@ -451,15 +453,18 @@ const CATEGORY_TINTS = [
 ];
 
 function groupByDay(txns: Transaction[]) {
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  const day = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric',
+  });
+  const now = Date.now();
+  const today = day.format(now);
+  const yesterday = day.format(now - 86400000);
 
   const groups: { label: string; items: Transaction[] }[] = [];
   for (const tx of txns) {
-    const d = new Date(tx.transaction_date);
-    const label = same(d, today) ? 'Today' : same(d, yesterday) ? 'Yesterday' : formatShortDate(d);
+    const date = new Date(tx.ledger_timestamp ?? tx.transaction_date);
+    const key = Number.isNaN(+date) ? '—' : day.format(date);
+    const label = key === today ? 'Today' : key === yesterday ? 'Yesterday' : key;
     const last = groups[groups.length - 1];
     if (last && last.label === label) last.items.push(tx);
     else groups.push({ label, items: [tx] });

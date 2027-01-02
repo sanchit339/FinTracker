@@ -47,7 +47,7 @@ test('historical reports stop at month end, including leap day, with 120 complet
 
 test('current period rolls at Indian midnight and rejects future and malformed selections', () => {
     const window = reportWindow(null, new Date('2026-12-31T18:30:00Z'));
-    assert.equal(window.through, '2027-01-01');
+    assert.equal(window.through, '2027-01-31');
     assert.equal(window.bounds.monthKey, '2027-01');
     for (const month of ['2027-01', '2026-13', '2026-00', '']) {
         assert.throws(() => reportWindow(month, generatedAt), /Invalid month/);

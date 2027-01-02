@@ -78,7 +78,7 @@ function readSnapshot(value: SnapshotData) {
     (!value.summary || !Array.isArray(value.patterns) || !Array.isArray(value.clusters)))) {
     throw new Error('Invalid insights snapshot');
   }
-  if (value.available && value.summary.reportVersion !== 2) {
+  if (value.available && value.summary.reportVersion !== 3) {
     return { ...value, available: false, needsRefresh: true };
   }
   if (value.available && (!value.run || !value.generatedAt ||
