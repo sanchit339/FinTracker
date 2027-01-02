@@ -27,16 +27,22 @@ router.get('/transactions/recent', async (req: Request, res: Response) => {
         const params: any[] = [userId];
         let paramCount = 1;
 
-        // Add date filters if provided
+        // Calendar dates are IST. Convert only the bounds to stored UTC clocks
+        // so the timestamp index remains usable. Keep legacy timestamp inputs.
+        const calendarDay = /^\d{4}-\d{2}-\d{2}$/;
         if (startDate) {
             paramCount++;
-            whereClause += ` AND t.transaction_date >= $${paramCount}`;
+            whereClause += typeof startDate === 'string' && calendarDay.test(startDate)
+                ? ` AND t.transaction_date >= (($${paramCount}::date::timestamp AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'UTC')`
+                : ` AND t.transaction_date >= $${paramCount}`;
             params.push(startDate);
         }
 
         if (endDate) {
             paramCount++;
-            whereClause += ` AND t.transaction_date <= $${paramCount}`;
+            whereClause += typeof endDate === 'string' && calendarDay.test(endDate)
+                ? ` AND t.transaction_date < ((($${paramCount}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'UTC')`
+                : ` AND t.transaction_date <= $${paramCount}`;
             params.push(endDate);
         }
 
@@ -77,8 +83,7 @@ router.get('/transactions/recent', async (req: Request, res: Response) => {
         // 1. Data Query (with pagination)
         const query = `
             SELECT t.*, 
-                   -- Interpret the same calendar timestamp used by the date filters as IST, as in Insights.
-                   t.transaction_date AT TIME ZONE 'Asia/Kolkata' AS ledger_timestamp,
+                   t.transaction_date AT TIME ZONE 'UTC' AS ledger_timestamp,
                    c.name as category_name, 
                    a.bank_name,
                    a.account_number_masked

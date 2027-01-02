@@ -158,10 +158,9 @@ function pageUrl(filters: TransactionFilters, searchTerm: string, criteria: type
   if (selectedCategory !== 'ALL') params.append('categoryId', selectedCategory);
   if (selectedBank !== 'ALL') params.append('bank', selectedBank);
 
-  // Match Analytics' calendar dates. The ledger uses <= on a PostgreSQL
-  // timestamp, so include the final microsecond without a browser zone shift.
+  // Send inclusive IST calendar dates. The server computes UTC bounds.
   if (startDate) params.append('startDate', startDate);
-  if (endDate) params.append('endDate', endDate + 'T23:59:59.999999');
+  if (endDate) params.append('endDate', endDate);
 
   return `/api/banking/transactions/recent?${params}`;
 }
