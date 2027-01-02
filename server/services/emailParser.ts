@@ -1,4 +1,5 @@
 import { CREDIT_CARD_REPAYMENT_CATEGORY, cardPurchaseMerchant, isCreditCardRepayment } from './creditCardRepayment.js';
+import { maskLast4 } from './accountIdentity.js';
 export interface EmailData {
     id: string;
     subject: string;
@@ -226,13 +227,25 @@ class EmailParser {
                 const accountValue = accountMatch[1].trim();
                 // Guard against false positives like "balance"
                 if (!/^(balance|details|number|no)$/i.test(accountValue)) {
-                    transaction.accountNumber = accountValue;
+                    // Store only the last 4 digits, and drop captures with no
+                    // digits at all ("in", "from"), which are not account numbers.
+                    transaction.accountNumber = maskLast4(accountValue);
                     console.log('✓ Account:', transaction.accountNumber);
                 } else {
                     console.log('✗ Account false positive ignored:', accountValue);
                 }
             } else {
                 console.log('✗ Account not found');
+            }
+
+            // HDFC credit card purchase alerts name the card, not an account:
+            // "debited from your HDFC Bank Credit Card ending 9673 towards ..."
+            if (!transaction.accountNumber) {
+                const cardEnding = haystack.match(/credit\s+card\s+ending\s+(?:in\s+)?(?:[x*]*)(\d{4})\b/i);
+                if (cardEnding) {
+                    transaction.accountNumber = cardEnding[1];
+                    console.log('✓ Card:', transaction.accountNumber);
+                }
             }
 
             // Extract recipient/merchant
@@ -419,7 +432,7 @@ class EmailParser {
                 body.match(/AU\s+(?:Bank\s+)?Credit\s+Card\s+([xX*]{2,}\s?\d{3,6})/i) ||
                 body.match(/\bCard\s+([xX*]{2,}\s?\d{3,6})/i);
             if (cardMatch) {
-                transaction.accountNumber = cardMatch[1].replace(/\s+/g, '').toLowerCase();
+                transaction.accountNumber = maskLast4(cardMatch[1]);
                 console.log('✓ Card:', transaction.accountNumber);
             }
 

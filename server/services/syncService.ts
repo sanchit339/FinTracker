@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import { chooseAccount } from './accountIdentity.js';
 import gmailService from './gmailService.js';
 import emailParser from './emailParser.js';
 import { CREDIT_CARD_REPAYMENT_CATEGORY, isCreditCardRepayment, isPurchase, isIncomingOrRefund } from './creditCardRepayment.js';
@@ -302,29 +303,30 @@ class SyncService {
      * Find or create bank account
      */
     async findOrCreateAccount(userId: number, transaction: any): Promise<number> {
-        const accountResult = await pool.query(
-            'SELECT id FROM accounts WHERE user_id = $1 AND bank_name = $2 AND account_number_masked = $3',
-            [userId, transaction.bank, transaction.accountNumber]
+        const existing = await pool.query(
+            'SELECT id, account_number_masked FROM accounts WHERE user_id = $1 AND bank_name = $2 ORDER BY id',
+            [userId, transaction.bank]
         );
 
-        if (accountResult.rows.length > 0) {
-            const accountId = accountResult.rows[0].id;
+        const choice = chooseAccount(existing.rows, transaction.accountNumber);
 
+        if (choice.kind === 'existing') {
             // Update balance if available
             if (transaction.balance) {
                 await pool.query(
                     'UPDATE accounts SET current_balance = $1, updated_at = NOW() WHERE id = $2',
-                    [transaction.balance, accountId]
+                    [transaction.balance, choice.id]
                 );
             }
 
-            return accountId;
+            return choice.id;
         }
 
-        // Create new account
+        // Create new account. The mask is always 4 digits or the single
+        // "unidentified" fallback, never blank or a stray word.
         const newAccount = await pool.query(
             'INSERT INTO accounts (user_id, bank_name, account_number_masked, current_balance) VALUES ($1, $2, $3, $4) RETURNING id',
-            [userId, transaction.bank, transaction.accountNumber, transaction.balance || 0]
+            [userId, transaction.bank, choice.mask, transaction.balance || 0]
         );
 
         return newAccount.rows[0].id;
