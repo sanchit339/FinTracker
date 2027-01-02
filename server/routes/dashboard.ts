@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import pool from '../config/database.js';
 import { NON_REPAYMENT_SQL } from '../services/creditCardRepayment.js';
+import { STORED_IST_SQL, istMonthKey, istMonthRange } from '../services/istTime.js';
 
 const router = Router();
 
@@ -12,10 +13,8 @@ router.get('/stats', async (req: Request, res: Response) => {
             return res.status(401).json({ error: 'Unauthorized' });
         }
 
-        // Get current month start/end
-        const now = new Date();
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        // Current IST month, compared against the stored UTC timestamp converted to IST.
+        const { start: startOfMonth, endExclusive: endOfMonth } = istMonthRange(istMonthKey());
 
         // Get monthly stats — join categories to split out Investment from expenses
         const statsResult = await pool.query(
@@ -27,8 +26,8 @@ router.get('/stats', async (req: Request, res: Response) => {
              FROM transactions t
              LEFT JOIN categories c ON t.category_id = c.id
              WHERE t.user_id = $1
-             AND t.transaction_date >= $2
-             AND t.transaction_date <= $3`,
+             AND ${STORED_IST_SQL} >= $2::timestamp
+             AND ${STORED_IST_SQL} < $3::timestamp`,
             [userId, startOfMonth, endOfMonth]
         );
 

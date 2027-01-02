@@ -27,8 +27,7 @@ import { formatINR } from '@/lib/format';
 const FIXED_CATEGORIES = new Set(['Rent', 'Food & Dining']);
 
 function currentMonthKey(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
 }
 
 function categoryAmount(amount: number | string): number {
